@@ -1,22 +1,26 @@
 const fs = require('fs');
 const dateien = require('./dateien');
 const path = require('path');
-const { ladeDatei } = require('./github');
+const { holeDatei } = require('./github');
 const { installiereZip, zipEintrag } = require('./zip');
 const { vergleiche } = require('./version');
 
+// Nach einem gescheiterten automatischen Versuch ist eine Weile Ruhe, damit nichts ständig neu lädt.
+const PAUSE_MS = 10 * 60 * 1000;
+
 // Hält den Zustand aller Apps und führt Installieren, Starten und Entfernen aus.
 class Verwaltung {
-  constructor({ github, windows, fetch, appsOrdner, tempOrdner, melde, frage }) {
-    Object.assign(this, { github, windows, fetch, appsOrdner, tempOrdner, melde, frage });
+  constructor({ github, windows, fetch, appsOrdner, updateOrdner, merker, melde, frage, jetzt = Date.now }) {
+    Object.assign(this, { github, windows, fetch, appsOrdner, updateOrdner, merker, melde, frage, jetzt });
     this.apps = new Map();
   }
 
   setzeKatalog(liste) {
     const alt = this.apps;
-    this.apps = new Map(liste.map((k) => [k.id, {
-      k, installiert: null, neu: null, geprueft: false, arbeit: null, fehler: null, ...pick(alt.get(k.id)),
-    }]));
+    // Bekannte Einträge bleiben dieselben Objekte, sonst verlöre eine laufende Installation ihre Zeile.
+    this.apps = new Map(liste.map((k) => [k.id, Object.assign(
+      alt.get(k.id) || { installiert: null, neu: null, geprueft: false, arbeit: null, fehler: null, wartet: null }, { k },
+    )]));
   }
 
   ziel(k) { return path.join(this.appsOrdner, k.id); }
@@ -66,27 +70,42 @@ class Verwaltung {
       neu: a.neu && { version: a.neu.version, text: a.neu.text, groesse: a.neu.groesse },
       update: !!(a.installiert && a.neu && vergleiche(a.neu.version, a.installiert.version) > 0),
       geprueft: a.geprueft,
-      arbeit: a.arbeit && { art: a.arbeit.art, anteil: a.arbeit.anteil },
+      arbeit: a.arbeit && { art: a.arbeit.art, anteil: a.arbeit.anteil, auto: a.arbeit.auto },
       fehler: a.fehler,
+      wartet: a.wartet,
     }));
   }
 
   // Führt eine Aufgabe pro App gleichzeitig höchstens einmal aus und zeigt Fehler an der App an.
-  async arbeite(id, art, tu) {
+  arbeite(id, art, tu, auto = false) {
     const a = this.apps.get(id);
-    if (!a || a.arbeit) return;
+    if (!a || a.arbeit) return Promise.resolve();
     a.fehler = null;
-    a.arbeit = { art, anteil: null, abbruch: new AbortController() };
+    a.wartet = null;
+    a.arbeit = { art, anteil: null, auto, abbruch: new AbortController() };
     this.melde();
-    try {
-      await tu(a);
-    } catch (e) {
-      if (!a.arbeit.abbruch.signal.aborted) a.fehler = verstaendlich(e);
-    } finally {
-      await this.pruefeInstalliert(a).catch(() => {});
-      a.arbeit = null;
-      this.melde();
-    }
+    a.fertig = (async () => {
+      try {
+        await tu(a);
+      } catch (e) {
+        if (!a.arbeit.abbruch.signal.aborted) a.fehler = verstaendlich(e);
+      } finally {
+        await this.pruefeInstalliert(a).catch(() => {});
+        a.arbeit = null;
+        this.melde();
+      }
+    })();
+    return a.fertig;
+  }
+
+  // Installierte Apps, deren Update ohne Klick laufen darf. Jede Version nur einmal, damit nichts im Kreis läuft.
+  autoKandidaten() {
+    return [...this.apps.values()].filter((a) => a.installiert && a.neu && !a.arbeit
+      && vergleiche(a.neu.version, a.installiert.version) > 0
+      && !a.installiert.fuerAlle
+      && a.uebersprungen !== a.neu.version
+      && !(a.pause > this.jetzt())
+      && this.merker.app(a.k.id) !== a.neu.version);
   }
 
   schritt(a, art, anteil) {
@@ -98,12 +117,14 @@ class Verwaltung {
     this.melde();
   }
 
-  installiere(id) {
+  // Mit auto ohne Klick: nichts fragen, nichts anzeigen und nie eine laufende App anfassen.
+  installiere(id, { auto = false } = {}) {
     return this.arbeite(id, 'laden', async (a) => {
       const { k, neu } = a;
       if (!neu) throw new Error(`${k.name} ist noch nicht erschienen.`);
       const istUpdate = !!a.installiert;
       if (istUpdate && await this.windows.laeuft(k.exe)) {
+        if (auto) return;
         const weiter = k.art === 'installer' && await this.frage({
           text: `${k.name} läuft gerade`,
           detail: `Für das Update wird ${k.name} geschlossen. Nicht gespeicherte Arbeit darin geht verloren.`,
@@ -112,11 +133,11 @@ class Verwaltung {
         if (k.art === 'zip') throw new Error(`Beende ${k.name} zuerst, dann klappt das Update.`);
         if (!weiter) return;
       }
-      fs.mkdirSync(this.tempOrdner, { recursive: true });
-      const ordner = fs.mkdtempSync(path.join(this.tempOrdner, `${k.id}-`));
+      const ordner = path.join(this.updateOrdner, k.id);
       const datei = path.join(ordner, k.datei);
+      let aufheben = false;
       try {
-        await ladeDatei({
+        await holeDatei({
           fetch: this.fetch, datei: neu, ziel: datei, signal: a.arbeit.abbruch.signal,
           fortschritt: (x) => this.schritt(a, 'laden', x),
         }).catch(async (e) => {
@@ -127,25 +148,51 @@ class Verwaltung {
           }
           throw e;
         });
+        if (auto) {
+          // Während des Downloads gestartet: Die Datei bleibt liegen, bis die App wieder zu ist.
+          if (await this.windows.laeuft(k.exe)) { aufheben = true; return; }
+          this.merker.setzeApp(k.id, neu.version);
+        }
         this.schritt(a, 'installieren', null);
         if (k.art === 'zip') {
           await installiereZip({ zip: datei, ziel: this.ziel(k), exe: k.exe, version: neu.version });
         } else {
           // Beim ersten Mal zeigt der Installer Sprache und Haftungsausschluss. Updates laufen still,
-          // mit denselben Schaltern wie die eingebaute Update-Funktion von TimeTaskTweak.
-          const args = istUpdate ? ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'] : [];
+          // von Hand mit denselben Schaltern wie die eingebaute Update-Funktion von TimeTaskTweak,
+          // automatisch ganz ohne Fenster.
+          let args = [];
+          if (auto) args = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'];
+          else if (istUpdate) args = ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'];
           const code = await this.windows.warteAuf(datei, args);
           if (code !== 0 && istUpdate) throw new Error(`Das Update wurde nicht abgeschlossen (Code ${code}).`);
         }
+      } catch (e) {
+        // Scheitert es nur, weil die App gerade gestartet wurde, zählt der Versuch nicht.
+        if (auto && await this.windows.laeuft(k.exe)) this.merker.setzeApp(k.id, null);
+        if (auto && !a.arbeit.abbruch.signal.aborted) a.pause = this.jetzt() + PAUSE_MS;
+        throw e;
       } finally {
-        await fs.promises.rm(ordner, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
+        if (!aufheben) await fs.promises.rm(ordner, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => {});
       }
-    });
+    }, auto);
   }
 
   brichAb(id) {
     const a = this.apps.get(id);
-    if (a && a.arbeit && a.arbeit.art === 'laden') a.arbeit.abbruch.abort();
+    if (!a || !a.arbeit || a.arbeit.art !== 'laden') return;
+    // Ein abgebrochenes automatisches Update fängt in diesem Lauf nicht wieder von selbst an.
+    if (a.arbeit.auto) a.uebersprungen = a.neu.version;
+    a.arbeit.abbruch.abort();
+  }
+
+  // "Ohne Update starten", auch während das Update schon lädt. Es läuft weiter, wenn die App wieder zu ist.
+  async starteOhneUpdate(id) {
+    const a = this.apps.get(id);
+    if (a && a.arbeit && a.arbeit.auto && a.arbeit.art === 'laden') {
+      a.arbeit.abbruch.abort();
+      await a.fertig;
+    }
+    return this.starte(id);
   }
 
   starte(id) {
@@ -175,10 +222,6 @@ class Verwaltung {
   }
 }
 
-function pick(a) {
-  return a ? { installiert: a.installiert, neu: a.neu, geprueft: a.geprueft, arbeit: a.arbeit, fehler: a.fehler } : {};
-}
-
 function verstaendlich(e) {
   if (e.code === 'ENOSPC') return 'Auf dem Laufwerk ist nicht genug Platz.';
   if (['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) return 'Windows oder der Virenschutz hat den Zugriff blockiert. Schließe das Programm und versuch es noch einmal.';
@@ -186,4 +229,4 @@ function verstaendlich(e) {
   return e.message;
 }
 
-module.exports = { Verwaltung };
+module.exports = { Verwaltung, verstaendlich, PAUSE_MS };

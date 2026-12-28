@@ -8,6 +8,16 @@ Alle Programme von W-BABY an einem Ort: herunterladen, starten und aktuell halte
 2. Doppelklick. Der Launcher installiert sich ohne Rückfragen, legt ein Symbol auf den Desktop und öffnet sich.
 3. Meldet sich Windows mit „Der Computer wurde durch Windows geschützt“, auf „Weitere Informationen“ und dann „Trotzdem ausführen“ klicken. Das passiert bei neuen Programmen ohne gekauftes Zertifikat.
 
+## Updates
+
+Der Launcher sucht beim Start und dann alle 30 Minuten. Neue Versionen installiert er ohne Klick:
+
+- zuerst sich selbst, dabei startet er neu
+- dann die installierten Apps, eine nach der anderen. Nicht installierte bleiben unangetastet
+- eine laufende App erst, wenn sie geschlossen ist, und gar nichts, solange ein Spiel läuft
+
+Jede Version probiert er nur einmal von selbst. Klappt es nicht, bleibt der Knopf zum Aktualisieren.
+
 ## Neue App aufnehmen
 
 In `katalog.json` auf `main` einen Eintrag ergänzen. Alle Launcher zeigen die App beim nächsten Start, ein neues Launcher-Release ist nicht nötig.
@@ -22,6 +32,7 @@ In `katalog.json` auf `main` einen Eintrag ergänzen. Alle Launcher zeigen die A
 | `datei` | Name der Datei im GitHub-Release |
 | `exe` | Programm, das gestartet wird |
 | `appId` | nur bei `installer`: `AppId` aus der `installer.iss`, mit geschweiften Klammern |
+| `spiel` | `true` bei Spielen: solange eins läuft, aktualisiert der Launcher nichts |
 
 Die Versionsnummer kommt aus dem Tag des neuesten Releases (`v1.2.3`). Entwürfe und Vorabversionen zeigt der Launcher nicht an. Jeder Download wird mit der Prüfsumme von GitHub verglichen.
 

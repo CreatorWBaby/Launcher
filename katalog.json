@@ -10,7 +10,8 @@
       "repo": "CreatorWBaby/GermanKart",
       "art": "zip",
       "datei": "GermanKart-win-x64.zip",
-      "exe": "GermanKart.exe"
+      "exe": "GermanKart.exe",
+      "spiel": true
     },
     {
       "id": "timetasktweak",

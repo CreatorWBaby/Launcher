@@ -6,12 +6,15 @@ const path = require('path');
 const crypto = require('crypto');
 const { vergleiche, sauber } = require('../src/lib/version');
 const katalog = require('../src/lib/katalog');
-const { GitHub, ladeDatei } = require('../src/lib/github');
+const { GitHub, ladeDatei, holeDatei } = require('../src/lib/github');
+const { Merker } = require('../src/lib/merker');
+const { SelbstUpdate } = require('../src/lib/selbstupdate');
+const { Automatik } = require('../src/lib/automatik');
 const { installiereZip, zipEintrag } = require('../src/lib/zip');
 const { leseWerte } = require('../src/lib/windows');
 const { Sperre, ABSTAND_MS } = require('../src/lib/sperre');
 const achievements = require('../src/lib/achievements');
-const { Verwaltung } = require('../src/lib/verwaltung');
+const { Verwaltung, PAUSE_MS } = require('../src/lib/verwaltung');
 const { zip } = require('./hilfe');
 
 const WURZEL = path.join(__dirname, '..');
@@ -185,7 +188,8 @@ function verwaltung({ installiert = null, laeuft = false, ja = true, code = 0 } 
       warteAuf: async (exe, args) => { aufrufe.push(args); return code; },
     },
     fetch: async () => antwort(inhalt),
-    appsOrdner: path.join(t, 'apps'), tempOrdner: path.join(t, 'temp'), melde: () => {}, frage: async () => ja,
+    appsOrdner: path.join(t, 'apps'), updateOrdner: path.join(t, 'update'), merker: new Merker({ datei: path.join(t, 'm.json') }),
+    melde: () => {}, frage: async () => ja,
   });
   v.setzeKatalog([{ id: 'a', name: 'A', beschreibung: '', farbe: '#ffffff', art: 'installer', datei: 'A_Installer.exe', exe: 'A.exe', appId: 'x' }]);
   return { v, aufrufe, t };
@@ -200,7 +204,7 @@ test('Erste Installation zeigt den Installer, Updates laufen still', async () =>
     await v.installiere('a');
     assert.equal(aufrufe[0].includes('/SILENT'), still);
     assert.equal(v.zustand()[0].fehler, null);
-    assert.deepEqual(fs.readdirSync(path.join(t, 'temp')), []);
+    assert.deepEqual(fs.readdirSync(path.join(t, 'update')), []);
   }
 });
 
@@ -265,4 +269,233 @@ test('Achievements: fehlende, kaputte, zu große und fremde Dateien ergeben eine
   const a = achievements.lies(ordner, apps);
   assert.deepEqual(a.map((x) => x.id), ['gut']);
   assert.deepEqual(a[0].liste.map((e) => e.id), ['d', 'c', 'b']);
+});
+
+// Nachgebauter PC: welche Programme laufen und was installiert ist
+function pc() {
+  const t = temp();
+  const p = { t, laufen: new Set(), aufrufe: [], starts: [], beendet: 0, code: 0, version: '2.0', installiert: { a: '1.0', b: '1.0' }, fuerAlle: false, netz: true, zeit: 1e12 };
+  const inhalt = Buffer.from('installer');
+  const release = () => ({ version: p.version, text: '', groesse: inhalt.length, url: 'u', digest: `sha256:${crypto.createHash('sha256').update(inhalt).digest('hex')}` });
+  const fetch = async () => {
+    if (!p.netz) throw new Error('net::ERR_INTERNET_DISCONNECTED');
+    p.beimLaden?.();
+    return antwort(inhalt);
+  };
+  for (const id of ['a', 'b', 'c']) fs.writeFileSync(path.join(t, `${id}.exe`), '');
+  const windows = {
+    installerEintrag: async (id) => (p.installiert[id] ? { version: p.installiert[id], ordner: t, deinstaller: 'd', fuerAlle: p.fuerAlle } : null),
+    laeuft: async (exe) => p.laufen.has(exe),
+    warteAuf: async (exe, args) => {
+      const id = path.basename(exe)[0].toLowerCase();
+      p.aufrufe.push([id, args]);
+      if (!p.code) p.installiert[id] = p.version;
+      return p.code;
+    },
+    starte: async (exe, args) => { p.starts.push([path.basename(exe), args]); },
+  };
+  const github = { gemerkt: () => undefined, neuestes: async () => release(), vergiss: () => {} };
+  const merker = () => new Merker({ datei: path.join(t, 'm.json') });
+  // So startet der Launcher: Version 1.0, Apps a (Werkzeug), b (Spiel) und c (nicht installiert)
+  p.launcher = async ({ version = '1.0', neu = null } = {}) => {
+    const m = merker();
+    const v = new Verwaltung({ github, windows, fetch, merker: m, jetzt: () => p.zeit, appsOrdner: path.join(t, 'apps'), updateOrdner: path.join(t, 'update'), melde: () => {}, frage: async () => true });
+    v.setzeKatalog(['a', 'b', 'c'].map((id) => ({ id, name: id.toUpperCase(), beschreibung: '', farbe: '#ffffff', art: 'installer', datei: `${id}_Installer.exe`, exe: `${id}.exe`, appId: id, spiel: id === 'b' })));
+    const selbst = new SelbstUpdate({
+      version, ordner: path.join(t, 'update', 'launcher'), datei: 'L.exe', fetch, windows, github, repo: 'r', merker: m,
+      fensterLage: () => 'minimiert', beenden: () => { p.beendet++; }, melde: () => {}, ansageMs: 0,
+    });
+    const automatik = new Automatik({ verwaltung: v, selbst, selbstAuto: true, windows, melde: () => {}, warteMs: 60000 });
+    await v.pruefeAlleInstalliert();
+    await v.pruefeNeues();
+    selbst.gefunden(neu && { ...release(), version: neu });
+    const los = async () => { await automatik.anstossen(); clearTimeout(automatik.uhr); };
+    return { v, selbst, automatik, los, zeile: (id) => v.zustand().find((a) => a.id === id) };
+  };
+  return p;
+}
+
+test('Automatik: installierte Apps werden ohne Klick und ohne Fenster aktualisiert, andere nicht', async () => {
+  const p = pc();
+  const l = await p.launcher();
+  await l.los();
+  assert.deepEqual(p.aufrufe.map(([id]) => id), ['a', 'b']);
+  assert.ok(p.aufrufe.every(([, args]) => args.includes('/VERYSILENT') && !args.includes('/CLOSEAPPLICATIONS')));
+  assert.equal(p.installiert.c, undefined);
+  await l.los();
+  assert.equal(p.aufrufe.length, 2);
+});
+
+test('Automatik: eine laufende App wird erst nach dem Schließen aktualisiert', async () => {
+  const p = pc();
+  p.laufen.add('a.exe');
+  const l = await p.launcher();
+  await l.los();
+  assert.deepEqual(p.aufrufe.map(([id]) => id), ['b']);
+  assert.equal(l.zeile('a').wartet, 'A');
+  p.laufen.clear();
+  await l.los();
+  assert.deepEqual(p.aufrufe.map(([id]) => id), ['b', 'a']);
+  assert.equal(l.zeile('a').wartet, null);
+});
+
+test('Automatik: solange ein Spiel läuft, passiert nichts', async () => {
+  const p = pc();
+  p.laufen.add('b.exe');
+  const l = await p.launcher({ neu: '1.1' });
+  await l.los();
+  assert.deepEqual([p.aufrufe.length, p.starts.length], [0, 0]);
+  assert.equal(l.zeile('a').wartet, 'B');
+  assert.deepEqual(l.selbst.zustand().wartet, { spiel: 'B' });
+  assert.equal(l.selbst.phase, null, 'während des Spiels wird auch nichts geladen');
+});
+
+test('Automatik: startet die App während des Downloads, wartet das Update mit der geladenen Datei', async () => {
+  const p = pc();
+  p.installiert.b = null;
+  p.beimLaden = () => p.laufen.add('a.exe');
+  const l = await p.launcher();
+  await l.los();
+  assert.equal(p.aufrufe.length, 0);
+  assert.equal(l.zeile('a').wartet, 'A');
+  p.laufen.clear();
+  p.netz = false; // die Datei liegt schon da
+  await l.los();
+  assert.deepEqual(p.aufrufe.map(([id]) => id), ['a']);
+});
+
+test('Automatik: ein gescheitertes Update läuft nicht im Kreis, auch nicht nach einem Neustart', async () => {
+  const p = pc();
+  p.code = 2;
+  let l = await p.launcher();
+  await l.los();
+  await l.los();
+  assert.equal(p.aufrufe.length, 2);
+  assert.match(l.zeile('a').fehler, /nicht abgeschlossen/);
+  l = await p.launcher();
+  await l.los();
+  assert.equal(p.aufrufe.length, 2);
+  p.version = '3.0';
+  p.code = 0;
+  l = await p.launcher();
+  await l.los();
+  assert.equal(p.aufrufe.length, 4);
+});
+
+test('Automatik: ohne Netz später noch einmal, abgebrochen erst beim nächsten Start', async () => {
+  const p = pc();
+  p.installiert.b = null;
+  p.netz = false;
+  const l = await p.launcher();
+  await l.los();
+  assert.match(l.zeile('a').fehler, /Keine Verbindung/);
+  p.netz = true;
+  await l.los();
+  assert.equal(p.aufrufe.length, 0, 'nicht sofort wieder');
+  p.zeit += PAUSE_MS;
+  p.beimLaden = () => { p.beimLaden = null; l.v.brichAb('a'); };
+  await l.los();
+  p.zeit += PAUSE_MS;
+  await l.los();
+  assert.equal(p.aufrufe.length, 0);
+  const neu = await p.launcher();
+  await neu.los();
+  assert.equal(p.aufrufe.length, 1);
+});
+
+test('Automatik: "Ohne Update starten" bricht den Download ab und holt ihn nach dem Schließen nach', async () => {
+  const p = pc();
+  p.installiert.a = null;
+  const l = await p.launcher();
+  let start;
+  p.beimLaden = () => { p.beimLaden = null; start = l.v.starteOhneUpdate('b').then(() => p.laufen.add('b.exe')); };
+  await l.los();
+  await start;
+  assert.deepEqual([p.aufrufe.length, p.starts.map(([exe]) => exe)], [0, ['b.exe']]);
+  await l.los();
+  assert.equal(p.aufrufe.length, 0);
+  p.laufen.clear();
+  await l.los();
+  assert.deepEqual(p.aufrufe.map(([id]) => id), ['b']);
+});
+
+test('Automatik: für alle Benutzer installierte Apps bleiben dem Knopf überlassen', async () => {
+  const p = pc();
+  p.fuerAlle = true;
+  const l = await p.launcher();
+  await l.los();
+  assert.equal(p.aufrufe.length, 0);
+});
+
+test('Selbst-Update: zuerst der Launcher, still mit Neustart, Apps danach der neue', async () => {
+  const p = pc();
+  const l = await p.launcher({ neu: '1.1' });
+  await l.los();
+  assert.deepEqual(p.starts, [['L.exe', ['--updated', '/S', '--force-run']]]);
+  assert.deepEqual([p.beendet, p.aufrufe.length], [1, 0]);
+  const neu = await p.launcher({ version: '1.1' });
+  assert.deepEqual(neu.selbst.frisch, { version: '1.1', fenster: 'minimiert' });
+  assert.ok(!fs.existsSync(path.join(p.t, 'update', 'launcher')));
+  await neu.los();
+  assert.deepEqual(p.aufrufe.map(([id]) => id), ['a', 'b']);
+  assert.equal((await p.launcher({ version: '1.1' })).selbst.frisch, null);
+});
+
+test('Selbst-Update: klappt es nicht, startet der alte Launcher es nicht noch einmal von selbst', async () => {
+  const p = pc();
+  await (await p.launcher({ neu: '1.1' })).los();
+  const l = await p.launcher({ neu: '1.1' });
+  await l.los();
+  assert.equal(p.starts.length, 1);
+  assert.equal(l.selbst.zustand().gescheitert, true);
+  assert.equal(p.aufrufe.length, 2, 'die Apps werden trotzdem aktualisiert');
+  const spaeter = await p.launcher({ neu: '1.2' });
+  await spaeter.los();
+  assert.equal(p.starts.length, 2);
+});
+
+test('Selbst-Update: wartet, bis Installationen fertig und Spiele zu sind', async () => {
+  const p = pc();
+  const l = await p.launcher({ neu: '1.1' });
+  let fertig;
+  const arbeit = l.v.arbeite('a', 'laden', () => new Promise((ok) => { fertig = ok; }));
+  await l.los();
+  assert.deepEqual(l.selbst.zustand().wartet, { apps: true });
+  assert.equal(p.starts.length, 0);
+  fertig();
+  await arbeit;
+  p.laufen.add('b.exe');
+  await l.los();
+  assert.deepEqual(l.selbst.zustand().wartet, { spiel: 'B' });
+  p.laufen.clear();
+  await l.los();
+  assert.equal(p.starts.length, 1);
+});
+
+test('Geladene Datei wird wiederverwendet, eine halbe oder andere neu geholt', async () => {
+  const ziel = path.join(temp(), 'x.exe');
+  let downloads = 0;
+  const fetch = async () => { downloads++; return antwort('hallo'); };
+  const datei = { url: 'u', groesse: 5, digest: `sha256:${crypto.createHash('sha256').update('hallo').digest('hex')}` };
+  await holeDatei({ fetch, datei, ziel });
+  await holeDatei({ fetch, datei, ziel });
+  assert.equal(downloads, 1);
+  fs.writeFileSync(ziel, 'hal');
+  await holeDatei({ fetch, datei, ziel });
+  fs.writeFileSync(ziel, 'HALLO');
+  await holeDatei({ fetch, datei, ziel });
+  assert.equal(downloads, 3);
+  assert.equal(fs.readFileSync(ziel, 'utf8'), 'hallo');
+});
+
+test('Liste neu laden während einer Installation lässt die Zeile nicht hängen', async () => {
+  const p = pc();
+  const l = await p.launcher();
+  let fertig;
+  const arbeit = l.v.arbeite('a', 'laden', () => new Promise((ok) => { fertig = ok; }));
+  l.v.setzeKatalog([...l.v.apps.values()].map((a) => ({ ...a.k })));
+  assert.ok(l.zeile('a').arbeit);
+  fertig();
+  await arbeit;
+  assert.equal(l.zeile('a').arbeit, null);
 });

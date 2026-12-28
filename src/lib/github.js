@@ -151,4 +151,19 @@ async function ladeDatei({ fetch, datei, ziel, fortschritt, signal }) {
   }
 }
 
-module.exports = { GitHub, GitHubFehler, ladeDatei };
+// Wie ladeDatei, nimmt aber eine schon vollständig geladene Datei, statt sie noch einmal zu holen.
+async function holeDatei(auftrag) {
+  const { datei, ziel, signal } = auftrag;
+  try {
+    if (fs.statSync(ziel).size === datei.groesse) {
+      const hash = crypto.createHash('sha256');
+      for await (const teil of fs.createReadStream(ziel)) hash.update(teil);
+      if (`sha256:${hash.digest('hex')}` === datei.digest) return signal?.throwIfAborted();
+    }
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  await ladeDatei(auftrag);
+}
+
+module.exports = { GitHub, GitHubFehler, ladeDatei, holeDatei };

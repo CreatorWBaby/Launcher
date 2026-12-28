@@ -45,8 +45,8 @@ button.leise:hover:not(:disabled) { color: var(--text); background: rgba(255, 25
 #hinweis { padding: 0 0 12px; color: var(--leise); }
 #launcher-update {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 10px 12px 10px 16px; margin-bottom: 12px;
-  border: 1px solid var(--blau); border-radius: 10px;
+  flex: none; min-height: 52px; padding: 8px 12px 8px 16px; margin: 12px 24px 0;
+  border: 1px solid var(--blau); border-radius: 10px; font-variant-numeric: tabular-nums;
 }
 
 #apps { list-style: none; padding: 0; display: grid; gap: 12px; }
