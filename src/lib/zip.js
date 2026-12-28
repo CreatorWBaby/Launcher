@@ -1,4 +1,4 @@
-const fs = require('fs');
+const fs = require('./dateien');
 const path = require('path');
 const { pipeline } = require('stream/promises');
 const yauzl = require('yauzl');
