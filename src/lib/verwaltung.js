@@ -34,21 +34,24 @@ class Verwaltung {
     this.melde();
   }
 
-  // Gibt false zurück, wenn GitHub für mindestens eine App nicht erreichbar war.
-  async pruefeNeues() {
-    let ok = true;
+  // Gibt den Grund zurück, wenn GitHub für mindestens eine App keine Auskunft gab, sonst null.
+  // Mit nurUnbekannte reichen gemerkte Angaben, gefragt wird nur nach Apps ohne solche.
+  async pruefeNeues({ nurUnbekannte = false } = {}) {
+    let fehler = null;
     await Promise.all([...this.apps.values()].map(async (a) => {
-      try {
-        a.neu = await this.github.neuestes(a.k.repo, a.k.datei);
-        a.geprueft = true;
-      } catch {
-        a.neu = this.github.gemerkt(a.k.repo, a.k.datei);
-        a.geprueft = !!a.neu;
-        ok = false;
+      let neu = this.github.gemerkt(a.k.repo, a.k.datei);
+      if (!nurUnbekannte || neu === undefined) {
+        try {
+          neu = await this.github.neuestes(a.k.repo, a.k.datei);
+        } catch (e) {
+          fehler = e;
+        }
       }
+      a.neu = neu || null;
+      a.geprueft = neu !== undefined;
     }));
     this.melde();
-    return ok;
+    return fehler;
   }
 
   zustand() {
@@ -115,6 +118,13 @@ class Verwaltung {
         await ladeDatei({
           fetch: this.fetch, datei: neu, ziel: datei, signal: a.arbeit.abbruch.signal,
           fortschritt: (x) => this.schritt(a, 'laden', x),
+        }).catch(async (e) => {
+          if (e.code === 'PRUEFSUMME') {
+            // Vielleicht wurde die Datei im Release ausgetauscht: Angaben für den nächsten Versuch neu holen
+            this.github.vergiss(k.repo);
+            a.neu = await this.github.neuestes(k.repo, k.datei).catch(() => neu);
+          }
+          throw e;
         });
         this.schritt(a, 'installieren', null);
         if (k.art === 'zip') {

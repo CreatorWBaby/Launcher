@@ -9,6 +9,7 @@ const katalog = require('../src/lib/katalog');
 const { GitHub, ladeDatei } = require('../src/lib/github');
 const { installiereZip, zipEintrag } = require('../src/lib/zip');
 const { leseWerte } = require('../src/lib/windows');
+const { Sperre, ABSTAND_MS } = require('../src/lib/sperre');
 const { Verwaltung } = require('../src/lib/verwaltung');
 const { zip } = require('./hilfe');
 
@@ -45,20 +46,93 @@ test('Katalog: ohne Netz gilt die zuletzt geladene, sonst die mitgelieferte List
   assert.equal((await katalog.lade({ fetch: kaputt, wurzel: WURZEL, cacheDatei })).length, 1);
 });
 
-test('GitHub: Release, ETag und fehlendes Release', async () => {
-  const cacheDatei = path.join(temp(), 'r.json');
-  const anfragen = [];
-  const antworten = [
-    antwort(JSON.stringify({ tag_name: 'v1.2', body: 'neu', assets: [{ name: 'a.zip', size: 3, digest: 'sha256:x', browser_download_url: 'u' }] }), { headers: { etag: '"1"' } }),
-    { status: 304 }, { status: 404 },
-  ];
-  const g = new GitHub({ fetch: async (u, o) => { anfragen.push(o); return antworten.shift(); }, cacheDatei });
-  assert.equal((await g.neuestes('r', 'a.zip')).version, '1.2');
-  assert.equal((await g.neuestes('r', 'a.zip')).version, '1.2');
-  assert.equal(anfragen[1].headers['If-None-Match'], '"1"');
-  assert.equal(await g.neuestes('r', 'a.zip'), null);
-  assert.equal(new GitHub({ cacheDatei }).gemerkt('r', 'a.zip').version, '1.2');
-  assert.equal(new GitHub({ cacheDatei }).gemerkt('r', 'fehlt.zip'), null);
+// Nachgebautes GitHub: zählt API-Anfragen und lässt sich stören
+function github(cacheDatei = path.join(temp(), 'r.json')) {
+  const w = { tag: 'v1.2', dateien: ['a.zip'], api: 0, zeit: 1e12, offline: false, limit: null, status: 200, cacheDatei };
+  w.neu = () => new GitHub({
+    cacheDatei,
+    jetzt: () => w.zeit,
+    umleitung: async (url) => {
+      if (w.offline) throw new Error('net::ERR_INTERNET_DISCONNECTED');
+      return { status: 302, ziel: w.tag ? `${url.replace(/latest$/, 'tag/')}${encodeURIComponent(w.tag)}` : url.replace(/\/latest$/, '') };
+    },
+    fetch: async () => {
+      w.api++;
+      if (w.limit) return antwort('{}', { status: 403, headers: { 'x-ratelimit-reset': String(w.limit / 1000) } });
+      return antwort(JSON.stringify({ tag_name: w.tag, body: 'neu', assets: w.dateien.map((name) => ({ name, size: 3, digest: 'sha256:x', browser_download_url: 'u' })) }), { status: w.status });
+    },
+  });
+  w.g = w.neu();
+  return w;
+}
+
+test('GitHub: hundert Suchen kosten nur eine API-Anfrage pro neuer Version', async () => {
+  const w = github();
+  for (let i = 0; i < 100; i++) assert.equal((await w.neu().neuestes('r', 'a.zip')).version, '1.2');
+  assert.equal(w.api, 1);
+  w.tag = 'v1.3';
+  assert.equal((await w.g.neuestes('r', 'a.zip')).version, '1.3');
+  assert.equal(w.api, 2);
+});
+
+test('GitHub: ohne Release keine API-Anfrage, danach als bekannt gemerkt', async () => {
+  const w = github();
+  w.tag = null;
+  assert.equal(w.g.gemerkt('r', 'a.zip'), undefined);
+  assert.equal(await w.g.neuestes('r', 'a.zip'), null);
+  assert.equal(w.api, 0);
+  assert.equal(w.neu().gemerkt('r', 'a.zip'), null);
+});
+
+test('GitHub: noch nicht hochgeladene Datei wird höchstens alle zehn Minuten nachgefragt', async () => {
+  const w = github();
+  w.dateien = [];
+  for (let i = 0; i < 5; i++) assert.equal(await w.g.neuestes('r', 'a.zip'), null);
+  assert.equal(w.api, 1);
+  w.dateien = ['a.zip'];
+  w.zeit += 11 * 60 * 1000;
+  assert.equal((await w.g.neuestes('r', 'a.zip')).version, '1.2');
+});
+
+test('GitHub: bei erreichtem Limit bis zum Ablauf nicht weiter anfragen, auch nach Neustart', async () => {
+  const w = github();
+  w.limit = w.zeit + 20 * 60 * 1000;
+  for (let i = 0; i < 3; i++) {
+    await assert.rejects(w.neu().neuestes('r', 'a.zip'), (e) => e.art === 'limit' && e.bis === w.limit);
+  }
+  assert.equal(w.api, 1);
+  w.zeit = w.limit + 1;
+  w.limit = null;
+  assert.equal((await w.neu().neuestes('r', 'a.zip')).version, '1.2');
+});
+
+test('GitHub: fehlendes Internet und Störung werden unterschieden', async () => {
+  const w = github();
+  w.offline = true;
+  await assert.rejects(w.g.neuestes('r', 'a.zip'), { art: 'netz' });
+  w.offline = false;
+  w.status = 502;
+  await assert.rejects(w.g.neuestes('r', 'a.zip'), { art: 'stoerung' });
+});
+
+test('GitHub: gemerkte Angaben aus Version 1.0.1 bleiben brauchbar', async () => {
+  const w = github();
+  fs.writeFileSync(w.cacheDatei, JSON.stringify({ r: { etag: '"1"', release: { tag: 'v1.2', text: '', dateien: [{ name: 'a.zip' }] } } }));
+  assert.equal((await w.neu().neuestes('r', 'a.zip')).version, '1.2');
+  assert.equal(w.api, 0);
+});
+
+test('Suchsperre übersteht einen Neustart und hängt nicht bei verstellter Uhr', () => {
+  const datei = path.join(temp(), 'suche.json');
+  let zeit = 1e12;
+  const neu = () => new Sperre({ datei, jetzt: () => zeit });
+  assert.equal(neu().bis(), 0);
+  neu().setze();
+  assert.equal(neu().bis(), zeit + ABSTAND_MS);
+  zeit += ABSTAND_MS;
+  assert.equal(neu().bis(), 0);
+  zeit -= 24 * 60 * 60 * 1000;
+  assert.equal(neu().bis(), 0);
 });
 
 test('Download prüft Prüfsumme und Größe und räumt bei Fehlern auf', async () => {
@@ -103,7 +177,7 @@ function verwaltung({ installiert = null, laeuft = false, ja = true, code = 0 } 
   const aufrufe = [];
   fs.writeFileSync(path.join(t, 'A.exe'), '');
   const v = new Verwaltung({
-    github: { neuestes: async () => ({ version: '2.0', text: '', groesse: inhalt.length, url: 'u', digest: `sha256:${crypto.createHash('sha256').update(inhalt).digest('hex')}` }) },
+    github: { gemerkt: () => undefined, neuestes: async () => ({ version: '2.0', text: '', groesse: inhalt.length, url: 'u', digest: `sha256:${crypto.createHash('sha256').update(inhalt).digest('hex')}` }) },
     windows: {
       installerEintrag: async () => (installiert ? { version: installiert, ordner: t, deinstaller: 'd' } : null),
       laeuft: async () => laeuft,
@@ -147,4 +221,17 @@ test('Gescheitertes Update wird gemeldet, abgebrochene Erstinstallation nicht', 
     await v.installiere('a');
     assert.equal(!!v.zustand()[0].fehler, !!installiert);
   }
+});
+
+test('Während der Sperre wird nur nach unbekannten Apps gefragt', async () => {
+  const { v } = verwaltung();
+  let fragen = 0;
+  const echt = v.github.neuestes;
+  v.github.neuestes = async () => { fragen++; return echt(); };
+  await v.pruefeNeues({ nurUnbekannte: true });
+  assert.equal(fragen, 1);
+  v.github.gemerkt = () => null;
+  assert.equal(await v.pruefeNeues({ nurUnbekannte: true }), null);
+  assert.equal(fragen, 1);
+  assert.deepEqual([v.zustand()[0].geprueft, v.zustand()[0].neu], [true, null]);
 });
