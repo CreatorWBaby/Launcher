@@ -52,6 +52,7 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
   const spiel = { version: '1.0.0', icon: 'germankart.png', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/a.txt': '1' }) };
 
   // Beantwortet GermanKart selbst und reicht alles andere an GitHub weiter
+  const apiAnfragen = [];
   const server = http.createServer(async (req, res) => {
     const basis = `http://127.0.0.1:${server.address().port}`;
     if (req.url === '/spiel.zip') return res.end(spiel.zip);
@@ -60,6 +61,12 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       k.apps.find((a) => a.id === 'germankart').icon = spiel.icon;
       return res.end(JSON.stringify(k));
     }
+    if (req.method === 'HEAD') {
+      const r = req.url.includes('/GermanKart/') ? null : await fetch(`https://github.com${req.url}`, { method: 'HEAD', redirect: 'manual' });
+      res.writeHead(302, { Location: r ? r.headers.get('location') : `${basis}/CreatorWBaby/GermanKart/releases/tag/v${spiel.version}` });
+      return res.end();
+    }
+    apiAnfragen.push(req.url);
     if (req.url.includes('/GermanKart/')) {
       return res.end(JSON.stringify({ tag_name: `v${spiel.version}`, body: '- Testfassung', assets: [{
         name: 'GermanKart-win-x64.zip', size: spiel.zip.length, browser_download_url: `${basis}/spiel.zip`,
@@ -83,7 +90,7 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
 
   const app = await _electron.launch({
     executablePath: require('electron'), args: [WURZEL],
-    env: { ...process.env, WBABY_TEST_DATEN: path.join(temp, 'daten'), WBABY_TEST_API: basis, WBABY_TEST_KATALOG: `${basis}/katalog.json` },
+    env: { ...process.env, WBABY_TEST_DATEN: path.join(temp, 'daten'), WBABY_TEST_API: basis, WBABY_TEST_WEB: basis, WBABY_TEST_SPERRE_MS: '20000', WBABY_TEST_KATALOG: `${basis}/katalog.json` },
   });
   const w = await app.firstWindow();
   const zeile = (id) => w.locator(`[data-id=${id}]`);
@@ -139,8 +146,13 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       spiel.icon = 'timesaver.png';
       spiel.version = '1.1.0';
       spiel.zip = zip({ 'GermanKart.exe': exe });
+      await bis('Knopf wieder frei', () => w.locator('#pruefen').isEnabled(), 30);
+      const vorher = apiAnfragen.length;
       await w.locator('#pruefen').click();
       await warteStand('germankart', 'Version 1.1.0 ist da');
+      assert.deepEqual(apiAnfragen.slice(vorher).map((u) => u.split('/')[3]), ['GermanKart'], 'nur die neue Version kostet eine API-Anfrage');
+      await bis('Knopf gesperrt mit Countdown', async () => /^Wieder suchen in 0:\d\d$/.test(await w.locator('#pruefen').textContent()), 10);
+      assert.ok(await w.locator('#pruefen').isDisabled());
       await bis('neues Symbol aus dem Katalog', async () => await icon() !== altesIcon, 10);
       await knopf('germankart').click();
       await warteStand('germankart', 'Beende GermanKart zuerst');

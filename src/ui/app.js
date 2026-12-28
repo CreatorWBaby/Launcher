@@ -72,6 +72,18 @@ function neueZeile(a) {
   return li;
 }
 
+// Nach jeder Suche ist der Knopf eine Weile gesperrt und zählt herunter.
+let suche = { laedt: true, sperreBis: 0 };
+function zeichneSuche() {
+  const rest = Math.max(0, Math.ceil((suche.sperreBis - Date.now()) / 1000));
+  const knopf = $('#pruefen');
+  knopf.disabled = suche.laedt || rest > 0;
+  if (suche.laedt) knopf.textContent = 'Suche nach Updates';
+  else if (rest) knopf.textContent = `Wieder suchen in ${Math.floor(rest / 60)}:${String(rest % 60).padStart(2, '0')}`;
+  else knopf.textContent = 'Nach Updates suchen';
+}
+setInterval(zeichneSuche, 1000);
+
 function zeichne(z) {
   for (const [id, li] of zeilen) {
     if (!z.apps.some((a) => a.id === id)) { li.remove(); zeilen.delete(id); }
@@ -106,10 +118,10 @@ function zeichne(z) {
     $('.entfernen', li).hidden = !a.installiert || !!a.arbeit;
   });
 
-  $('#pruefen').disabled = z.laedt;
-  $('#pruefen').textContent = z.laedt ? 'Suche nach Updates' : 'Nach Updates suchen';
-  $('#hinweis').hidden = !z.offline;
-  $('#hinweis').textContent = 'GitHub ist gerade nicht erreichbar. Installierte Apps kannst du trotzdem starten.';
+  suche = z;
+  zeichneSuche();
+  $('#hinweis').hidden = !z.hinweis;
+  $('#hinweis').textContent = z.hinweis || '';
 
   const u = z.launcher.update;
   $('#launcher-update').hidden = !u;

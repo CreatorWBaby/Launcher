@@ -5,17 +5,21 @@ const katalog = require('./lib/katalog');
 const windows = require('./lib/windows');
 const { GitHub, ladeDatei } = require('./lib/github');
 const { Verwaltung } = require('./lib/verwaltung');
+const { Sperre } = require('./lib/sperre');
 const { vergleiche } = require('./lib/version');
 
 const WURZEL = path.join(__dirname, '..');
 const EIGENES_REPO = 'CreatorWBaby/Launcher';
 const EIGENE_DATEI = 'W-BABY-Launcher_Installer.exe';
-const NACHSEHEN_ALLE_MS = 30 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const NACHSEHEN_ALLE_MS = 30 * MINUTE;
 
 // Schalter für die Tests. In der ausgelieferten EXE sind sie abgeschaltet.
 const TEST = app.isPackaged ? {} : {
   daten: process.env.WBABY_TEST_DATEN,
   api: process.env.WBABY_TEST_API,
+  web: process.env.WBABY_TEST_WEB,
+  sperreMs: Number(process.env.WBABY_TEST_SPERRE_MS) || undefined,
   katalog: process.env.WBABY_TEST_KATALOG,
 };
 if (TEST.daten) app.setPath('userData', path.join(TEST.daten, 'einstellungen'));
@@ -27,18 +31,35 @@ if (!app.requestSingleInstanceLock()) {
   let verwaltung;
   let github;
   let eigenesUpdate = null;
-  let offline = false;
+  let sperre;
+  let fehler = null;
+  let naechsteSuche;
   let laedtGerade = null;
 
   const holen = (url, opt) => net.fetch(url, opt);
+
+  // Fragt nur ab, wohin eine Adresse weiterleitet. net.fetch kann Weiterleitungen nicht anhalten.
+  function umleitung(url) {
+    return new Promise((ok, nein) => {
+      const anfrage = net.request({ method: 'HEAD', url, redirect: 'manual', cache: 'no-store' });
+      const uhr = setTimeout(() => { nein(new Error('Zeitüberschreitung')); anfrage.abort(); }, 15000);
+      const fertig = (antwort) => { clearTimeout(uhr); ok(antwort); };
+      anfrage.on('redirect', (status, _methode, ziel) => fertig({ status, ziel }));
+      anfrage.on('response', (r) => { r.on('data', () => {}); fertig({ status: r.statusCode }); });
+      anfrage.on('error', (e) => { clearTimeout(uhr); nein(e); });
+      anfrage.end();
+    });
+  }
+
   const daten = () => TEST.daten || path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'W-BABY Launcher');
 
   function melde() {
     if (!fenster || fenster.isDestroyed()) return;
     fenster.webContents.send('zustand', {
       apps: verwaltung.zustand(),
-      offline,
+      hinweis: fehler && hinweis(fehler),
       laedt: !!laedtGerade,
+      sperreBis: sperre.bis(),
       launcher: { version: app.getVersion(), update: eigenesUpdate && { version: eigenesUpdate.version, anteil: eigenesUpdate.anteil, fehler: eigenesUpdate.fehler } },
     });
   }
@@ -50,32 +71,54 @@ if (!app.requestSingleInstanceLock()) {
     return response === 0;
   }
 
+  function hinweis({ art, message, bis }) {
+    const uhrzeit = bis && new Date(bis).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    const rat = art === 'netz' ? ' Prüfe dein Internet.' : uhrzeit ? ` Ab ${uhrzeit} Uhr sucht der Launcher von selbst weiter.` : '';
+    return `${message}${rat} Installierte Apps kannst du trotzdem starten.`;
+  }
+
+  // Sucht höchstens alle fünf Minuten. Startet der Launcher früher neu, reichen die gemerkten Angaben.
   function aktualisiere() {
     laedtGerade ??= (async () => {
+      const nurUnbekannte = !!sperre.bis();
+      if (!nurUnbekannte) sperre.setze(TEST.sperreMs);
       melde();
       try {
         verwaltung.setzeKatalog(await katalog.lade({
           fetch: holen, wurzel: WURZEL, cacheDatei: path.join(daten(), 'katalog.json'), url: TEST.katalog,
         }));
         await verwaltung.pruefeAlleInstalliert();
-        offline = !(await verwaltung.pruefeNeues());
-        await pruefeLauncher();
+        fehler = await verwaltung.pruefeNeues({ nurUnbekannte });
+        await pruefeLauncher(nurUnbekannte);
+        // Ohne Internet kostet ein neuer Versuch nichts
+        if (!nurUnbekannte && fehler && fehler.art === 'netz') sperre.setze(MINUTE / 2);
       } finally {
         laedtGerade = null;
+        plane(nurUnbekannte);
         melde();
       }
     })();
     return laedtGerade;
   }
 
-  async function pruefeLauncher() {
+  function plane(nurUnbekannte) {
+    let warten = NACHSEHEN_ALLE_MS;
+    if (nurUnbekannte) warten = sperre.bis() - Date.now() + 1000;
+    else if (fehler && fehler.art === 'netz') warten = 2 * MINUTE;
+    else if (fehler && fehler.bis) warten = fehler.bis - Date.now() + 5000;
+    clearTimeout(naechsteSuche);
+    naechsteSuche = setTimeout(aktualisiere, Math.max(warten, 1000));
+  }
+
+  async function pruefeLauncher(nurUnbekannte) {
     if (eigenesUpdate && eigenesUpdate.anteil !== null) return;
+    let neu = github.gemerkt(EIGENES_REPO, EIGENE_DATEI);
     try {
-      const neu = await github.neuestes(EIGENES_REPO, EIGENE_DATEI);
-      eigenesUpdate = neu && vergleiche(neu.version, app.getVersion()) > 0 ? { ...neu, anteil: null } : null;
+      if (!nurUnbekannte || neu === undefined) neu = await github.neuestes(EIGENES_REPO, EIGENE_DATEI);
     } catch {
-      // Ohne Verbindung bleibt der Launcher auf seinem Stand
+      // Ohne Auskunft gilt der gemerkte Stand
     }
+    eigenesUpdate = neu && vergleiche(neu.version, app.getVersion()) > 0 ? { ...neu, anteil: null } : null;
   }
 
   async function aktualisiereLauncher() {
@@ -98,6 +141,7 @@ if (!app.requestSingleInstanceLock()) {
       await windows.starte(ziel, ['--updated', '/S', '--force-run']);
       app.quit();
     } catch (e) {
+      if (e.code === 'PRUEFSUMME') github.vergiss(EIGENES_REPO);
       u.anteil = null;
       u.fehler = e.message;
       melde();
@@ -154,7 +198,8 @@ if (!app.requestSingleInstanceLock()) {
     } catch {
       // Ein noch offener Installer hält seine Datei fest. Beim nächsten Start klappt es.
     }
-    github = new GitHub({ fetch: holen, cacheDatei: path.join(daten(), 'releases.json'), api: TEST.api });
+    sperre = new Sperre({ datei: path.join(daten(), 'suche.json') });
+    github = new GitHub({ fetch: holen, umleitung, cacheDatei: path.join(daten(), 'releases.json'), api: TEST.api, web: TEST.web });
     verwaltung = new Verwaltung({
       github, windows, fetch: holen, melde, frage,
       appsOrdner: path.join(daten(), 'Apps'), tempOrdner: path.join(daten(), 'temp'),
@@ -163,7 +208,7 @@ if (!app.requestSingleInstanceLock()) {
 
     const nurId = (f) => (_e, id) => (typeof id === 'string' ? f(id) : undefined);
     ipcMain.handle('bereit', () => { melde(); aktualisiere(); });
-    ipcMain.handle('neu-pruefen', aktualisiere);
+    ipcMain.handle('neu-pruefen', () => (sperre.bis() ? undefined : aktualisiere()));
     ipcMain.handle('icon', nurId(icon));
     ipcMain.handle('installieren', nurId((id) => verwaltung.installiere(id)));
     ipcMain.handle('abbrechen', nurId((id) => verwaltung.brichAb(id)));
@@ -176,6 +221,5 @@ if (!app.requestSingleInstanceLock()) {
     }));
 
     oeffne();
-    setInterval(aktualisiere, NACHSEHEN_ALLE_MS);
   });
 }

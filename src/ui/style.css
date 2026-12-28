@@ -36,6 +36,7 @@ button:disabled { color: var(--leise); background: transparent; }
 button.leise { border-color: transparent; background: transparent; color: var(--leise); padding: 4px 8px; font-size: 13px; }
 button.leise:hover:not(:disabled) { color: var(--text); background: rgba(255, 255, 255, .08); }
 
+#pruefen { font-variant-numeric: tabular-nums; }
 #hinweis { padding: 0 0 12px; color: var(--leise); }
 #launcher-update {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;

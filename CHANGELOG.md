@@ -1,5 +1,11 @@
 # Änderungen
 
+## v1.0.2
+
+- Die Suche nach Updates verbraucht fast keine GitHub-Abfragen mehr. Vorher war das Limit nach etwa 15 Suchen pro Stunde erreicht
+- „Nach Updates suchen“ ist nach jeder Suche fünf Minuten gesperrt und zeigt an, wie lange noch
+- Klappt eine Suche nicht, steht der genaue Grund da
+
 ## v1.0.1
 
 - GermanKart hat jetzt sein eigenes Symbol

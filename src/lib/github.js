@@ -4,13 +4,25 @@ const crypto = require('crypto');
 const { sauber } = require('./version');
 
 const API = 'https://api.github.com';
+const WEB = 'https://github.com';
+const STUNDE = 60 * 60 * 1000;
+const DATEI_FEHLT_MS = 10 * 60 * 1000;
 
-// Ohne Anmeldung erlaubt GitHub 60 Anfragen pro Stunde. Unveränderte Antworten (ETag, 304) zählen nicht mit.
+// art: 'netz' (keine Verbindung), 'limit' (zu viele Abfragen, bis = Ende der Sperre), 'stoerung'
+class GitHubFehler extends Error {
+  constructor(art, text, bis = null) {
+    super(text);
+    this.art = art;
+    this.bis = bis;
+  }
+}
+
+// Ohne Anmeldung erlaubt die GitHub-API 60 Anfragen pro Stunde und Internetanschluss, auch unveränderte
+// Antworten zählen mit. Deshalb verrät die Weiterleitung von github.com/…/releases/latest, welche Version
+// die neueste ist. Die API wird nur gefragt, wenn es dazu noch keine gemerkten Angaben gibt.
 class GitHub {
-  constructor({ fetch, cacheDatei, api = API }) {
-    this.fetch = fetch;
-    this.cacheDatei = cacheDatei;
-    this.api = api;
+  constructor({ fetch, umleitung, cacheDatei, api = API, web = WEB, jetzt = Date.now }) {
+    Object.assign(this, { fetch, umleitung, cacheDatei, api, web, jetzt });
     try {
       this.cache = JSON.parse(fs.readFileSync(cacheDatei, 'utf8'));
     } catch {
@@ -18,39 +30,93 @@ class GitHub {
     }
   }
 
-  // Liefert das neueste Release, null wenn es noch keins gibt. Wirft, wenn GitHub nicht antwortet.
+  // Liefert das neueste Release, null wenn es noch keins gibt. Wirft GitHubFehler.
   async neuestes(repo, datei) {
+    const tag = await this.neuesterTag(repo);
+    if (tag === null) return this.merke(repo, null, datei);
     const alt = this.cache[repo];
-    const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'W-BABY-Launcher' };
-    if (alt && alt.etag) headers['If-None-Match'] = alt.etag;
-    const res = await this.fetch(`${this.api}/repos/${repo}/releases/latest`, {
-      headers, cache: 'no-store', signal: AbortSignal.timeout(15000),
-    });
-    if (res.status === 304) return this.auswahl(alt.release, datei);
+    if (alt && alt.release && alt.release.tag === tag) {
+      // Fehlt die Datei, wird sie vielleicht gerade noch hochgeladen. Dann ab und zu erneut fragen.
+      const frisch = this.jetzt() - (alt.zeit || 0) < DATEI_FEHLT_MS;
+      if (frisch || this.auswahl(alt.release, datei)) return this.auswahl(alt.release, datei);
+    }
+    return this.merke(repo, await this.frageApi(repo), datei);
+  }
+
+  async neuesterTag(repo) {
+    let antwort;
+    try {
+      antwort = await this.umleitung(`${this.web}/${repo}/releases/latest`);
+    } catch {
+      throw new GitHubFehler('netz', 'Keine Verbindung zu GitHub.');
+    }
+    if (antwort.ziel) {
+      const m = /\/releases\/tag\/([^/?#]+)$/.exec(antwort.ziel);
+      return m ? decodeURIComponent(m[1]) : null;
+    }
+    if (antwort.status === 404) return null;
+    throw this.fehlerZu(antwort.status);
+  }
+
+  async frageApi(repo) {
+    if (this.cache.gesperrtBis > this.jetzt()) throw this.fehlerZu(429, this.cache.gesperrtBis);
+    let res;
+    try {
+      res = await this.fetch(`${this.api}/repos/${repo}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'W-BABY-Launcher' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch {
+      throw new GitHubFehler('netz', 'Keine Verbindung zu GitHub.');
+    }
     if (res.status === 404) return null;
-    if (res.status === 403 || res.status === 429) throw new Error('GitHub lässt gerade keine weiteren Anfragen zu. Versuch es in einer Stunde wieder.');
-    if (!res.ok) throw new Error(`GitHub antwortet mit Fehler ${res.status}.`);
+    if (res.status === 403 || res.status === 429) {
+      const reset = Number(res.headers.get('x-ratelimit-reset')) * 1000;
+      this.cache.gesperrtBis = Math.min(reset > this.jetzt() ? reset : Infinity, this.jetzt() + STUNDE);
+      this.sichere();
+      throw this.fehlerZu(429, this.cache.gesperrtBis);
+    }
+    if (!res.ok) throw this.fehlerZu(res.status);
     const d = await res.json();
-    const release = {
+    return {
       tag: d.tag_name,
       text: String(d.body || '').slice(0, 20000),
       dateien: (d.assets || []).map((a) => ({ name: a.name, groesse: a.size, digest: a.digest, url: a.browser_download_url })),
     };
-    this.cache[repo] = { etag: res.headers.get('etag'), release };
-    fs.mkdirSync(path.dirname(this.cacheDatei), { recursive: true });
-    fs.writeFileSync(this.cacheDatei, JSON.stringify(this.cache));
+  }
+
+  fehlerZu(status, bis = null) {
+    if (status === 429) return new GitHubFehler('limit', 'GitHub beantwortet gerade keine weiteren Abfragen von deinem Anschluss.', bis);
+    return new GitHubFehler('stoerung', `GitHub hat gerade eine Störung (Fehler ${status}).`);
+  }
+
+  merke(repo, release, datei) {
+    this.cache[repo] = { release, zeit: this.jetzt() };
+    this.sichere();
     return this.auswahl(release, datei);
   }
 
-  // Zuletzt bekannter Stand, wenn GitHub nicht erreichbar ist
+  // Nach einem beschädigten Download: Angaben beim nächsten Mal neu holen
+  vergiss(repo) {
+    delete this.cache[repo];
+    this.sichere();
+  }
+
+  sichere() {
+    fs.mkdirSync(path.dirname(this.cacheDatei), { recursive: true });
+    fs.writeFileSync(this.cacheDatei, JSON.stringify(this.cache));
+  }
+
+  // Zuletzt bekannter Stand ohne Netz: undefined, wenn diese App noch nie abgefragt wurde
   gemerkt(repo, datei) {
     const alt = this.cache[repo];
-    return alt ? this.auswahl(alt.release, datei) : null;
+    return alt ? this.auswahl(alt.release, datei) : undefined;
   }
 
   // Ein Release ohne die erwartete Datei zählt als "noch nicht erschienen"
   auswahl(release, datei) {
-    const d = release.dateien.find((x) => x.name === datei);
+    const d = release && release.dateien.find((x) => x.name === datei);
     return d ? { version: sauber(release.tag), text: release.text, ...d } : null;
   }
 }
@@ -76,7 +142,7 @@ async function ladeDatei({ fetch, datei, ziel, fortschritt, signal }) {
       fortschritt?.(geladen / datei.groesse);
     }
     if (geladen !== datei.groesse || hash.digest('hex') !== soll[1]) {
-      throw new Error('Der Download ist unvollständig oder beschädigt. Versuch es noch einmal.');
+      throw Object.assign(new Error('Der Download ist unvollständig oder beschädigt. Versuch es noch einmal.'), { code: 'PRUEFSUMME' });
     }
     ok = true;
   } finally {
@@ -85,4 +151,4 @@ async function ladeDatei({ fetch, datei, ziel, fortschritt, signal }) {
   }
 }
 
-module.exports = { GitHub, ladeDatei };
+module.exports = { GitHub, GitHubFehler, ladeDatei };
