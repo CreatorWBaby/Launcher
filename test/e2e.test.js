@@ -49,13 +49,17 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
   fs.mkdirSync(BILDER, { recursive: true });
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher e2e ü '));
   const exe = testspiel(temp);
-  const spiel = { version: '1.0.0', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/a.txt': '1' }) };
+  const spiel = { version: '1.0.0', icon: 'germankart.png', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/a.txt': '1' }) };
 
   // Beantwortet GermanKart selbst und reicht alles andere an GitHub weiter
   const server = http.createServer(async (req, res) => {
     const basis = `http://127.0.0.1:${server.address().port}`;
     if (req.url === '/spiel.zip') return res.end(spiel.zip);
-    if (req.url === '/katalog.json') return res.end(fs.readFileSync(path.join(WURZEL, 'katalog.json')));
+    if (req.url === '/katalog.json') {
+      const k = JSON.parse(fs.readFileSync(path.join(WURZEL, 'katalog.json'), 'utf8'));
+      k.apps.find((a) => a.id === 'germankart').icon = spiel.icon;
+      return res.end(JSON.stringify(k));
+    }
     if (req.url.includes('/GermanKart/')) {
       return res.end(JSON.stringify({ tag_name: `v${spiel.version}`, body: '- Testfassung', assets: [{
         name: 'GermanKart-win-x64.zip', size: spiel.zip.length, browser_download_url: `${basis}/spiel.zip`,
@@ -130,10 +134,14 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       await warteStand('germankart', 'Version 1.0.0, aktuell');
       await knopf('germankart').click();
       await bis('Spiel läuft', () => laeuft('GermanKart.exe'), 20);
+      const icon = () => zeile('germankart').locator('.icon img').getAttribute('src');
+      const altesIcon = await icon();
+      spiel.icon = 'timesaver.png';
       spiel.version = '1.1.0';
       spiel.zip = zip({ 'GermanKart.exe': exe });
       await w.locator('#pruefen').click();
       await warteStand('germankart', 'Version 1.1.0 ist da');
+      await bis('neues Symbol aus dem Katalog', async () => await icon() !== altesIcon, 10);
       await knopf('germankart').click();
       await warteStand('germankart', 'Beende GermanKart zuerst');
       beende('GermanKart.exe');

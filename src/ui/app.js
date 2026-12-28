@@ -44,18 +44,22 @@ function notizen(ziel, text) {
   }
 }
 
+// Der geladene Katalog kann ein anderes Symbol nennen als der mitgelieferte.
+async function ladeIcon(li, a) {
+  li.icon = a.icon;
+  const url = await L.icon(a.id);
+  if (!url || li.icon !== a.icon) return;
+  const img = new Image();
+  img.alt = '';
+  img.src = url;
+  $('.icon', li).classList.add('bild');
+  $('.icon', li).replaceChildren(img);
+}
+
 function neueZeile(a) {
   const li = $('#vorlage').content.firstElementChild.cloneNode(true);
   li.dataset.id = a.id;
   $('.icon', li).textContent = a.name[0];
-  L.icon(a.id).then((url) => {
-    if (!url) return;
-    const img = new Image();
-    img.alt = '';
-    img.src = url;
-    $('.icon', li).classList.add('bild');
-    $('.icon', li).replaceChildren(img);
-  });
   $('button.haupt', li).addEventListener('click', () => li.aktion?.(a.id));
   $('.trotzdem', li).addEventListener('click', () => L.starten(a.id));
   $('.github', li).addEventListener('click', () => L.github(a.id));
@@ -81,6 +85,7 @@ function zeichne(z) {
     li.style.setProperty('--anteil', a.arbeit ? (a.arbeit.art === 'laden' ? a.arbeit.anteil || 0 : 1) : 0);
     li.classList.toggle('arbeitet', !!a.arbeit);
     li.classList.toggle('wartet', !!a.arbeit && a.arbeit.art !== 'laden');
+    if (a.icon && li.icon !== a.icon) ladeIcon(li, a);
     $('h2', li).textContent = a.name;
     $('.beschreibung', li).textContent = a.beschreibung;
     $('.stand', li).textContent = stand(a);

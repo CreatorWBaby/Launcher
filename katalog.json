@@ -6,6 +6,7 @@
       "name": "GermanKart",
       "beschreibung": "Kart-Rennen durch alle 16 Bundesländer, allein oder online.",
       "farbe": "#ffb340",
+      "icon": "germankart.png",
       "repo": "CreatorWBaby/GermanKart",
       "art": "zip",
       "datei": "GermanKart-win-x64.zip",

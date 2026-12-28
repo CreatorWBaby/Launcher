@@ -57,6 +57,7 @@ class Verwaltung {
       name: a.k.name,
       beschreibung: a.k.beschreibung,
       farbe: a.k.farbe,
+      icon: a.k.icon || null,
       installiert: a.installiert && a.installiert.version,
       neu: a.neu && { version: a.neu.version, text: a.neu.text, groesse: a.neu.groesse },
       update: !!(a.installiert && a.neu && vergleiche(a.neu.version, a.installiert.version) > 0),

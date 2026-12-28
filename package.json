@@ -1,7 +1,7 @@
 {
   "name": "wbaby-launcher",
   "productName": "W-BABY Launcher",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Lädt die Programme von W-BABY herunter, startet sie und hält sie aktuell.",
   "author": "W-BABY",
   "private": true,
