@@ -162,6 +162,25 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       await warteStand('germankart', 'Version 1.1.0, aktuell');
       await w.screenshot({ path: path.join(BILDER, '5-ende.png') });
     });
+
+    await t.test('zeigt Achievements, sobald eine App sie schreibt', async () => {
+      await w.locator('[data-ansicht=achievements]').click();
+      assert.ok(await w.locator('#leer').isVisible());
+      const datei = path.join(temp, 'daten', 'W-BABY', 'Achievements', 'germankart.json');
+      const schreibe = (freigeschaltet) => {
+        fs.writeFileSync(`${datei}.tmp`, JSON.stringify({ format: 1, app: 'germankart', achievements: [
+          { id: 'cup', name: '<b>Gold</b>', stufe: 'gold', zeichen: '🏆', freigeschaltet },
+          { id: 'reise', name: 'Reise', fortschritt: { ist: 4, ziel: 16 } },
+        ] }));
+        fs.renameSync(`${datei}.tmp`, datei);
+      };
+      schreibe(null);
+      await bis('zwei gesperrte Achievements', async () => await w.locator('.achievement.gesperrt').count() === 2, 10);
+      schreibe('2026-12-28T12:00:00Z');
+      await bis('eins davon freigeschaltet', async () => await w.locator('.achievement.gesperrt').count() === 1, 10);
+      assert.match(await w.locator('.achievement.gold').textContent(), /<b>Gold<\/b>[^]*Geschafft am 28\. Dezember 2026/);
+      await w.screenshot({ path: path.join(BILDER, '8-achievements.png') });
+    });
   } catch (e) {
     bildschirm('fehler.png');
     throw e;

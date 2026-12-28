@@ -84,7 +84,59 @@ function zeichneSuche() {
 }
 setInterval(zeichneSuche, 1000);
 
+function zeichneAchievements(apps) {
+  const neu = JSON.stringify(apps);
+  if (neu === zeichneAchievements.zuletzt) return;
+  zeichneAchievements.zuletzt = neu;
+  $('#leer').hidden = apps.length > 0;
+  $('#erreicht').replaceChildren(...apps.map((app) => {
+    const bereich = document.createElement('section');
+    bereich.style.setProperty('--farbe', app.farbe);
+    const kopf = document.createElement('h2');
+    kopf.textContent = app.name;
+    const zahl = document.createElement('span');
+    zahl.textContent = `${app.liste.filter((e) => e.freigeschaltet !== null).length} von ${app.liste.length} geschafft`;
+    kopf.append(' ', zahl);
+    const ul = document.createElement('ul');
+    ul.append(...app.liste.map(achievement));
+    bereich.append(kopf, ul);
+    return bereich;
+  }));
+}
+
+// Alle Texte stammen aus fremden Dateien und kommen nur über textContent in die Seite.
+function achievement(e) {
+  const li = $('#vorlage-achievement').content.firstElementChild.cloneNode(true);
+  const frei = e.freigeschaltet !== null;
+  li.classList.toggle('gesperrt', !frei);
+  if (e.stufe) li.classList.add(e.stufe);
+  $('.medaille', li).textContent = e.zeichen || e.name[0];
+  $('h3', li).textContent = e.name;
+  $('.beschreibung', li).textContent = e.beschreibung;
+  const f = !frei && e.fortschritt;
+  $('.stand', li).textContent = frei
+    ? `Geschafft am ${new Date(e.freigeschaltet).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })}`
+    : f ? `${f.ist.toLocaleString('de-DE')} von ${f.ziel.toLocaleString('de-DE')}` : 'Noch nicht geschafft';
+  const p = $('progress', li);
+  p.hidden = !f;
+  if (f) { p.max = f.ziel; p.value = f.ist; p.setAttribute('aria-label', 'Fortschritt'); }
+  return li;
+}
+
+for (const reiter of document.querySelectorAll('.reiter')) {
+  reiter.addEventListener('click', () => {
+    for (const r of document.querySelectorAll('.reiter')) {
+      const aktiv = r === reiter;
+      if (aktiv) r.setAttribute('aria-current', 'page');
+      else r.removeAttribute('aria-current');
+      $(`#ansicht-${r.dataset.ansicht}`).hidden = !aktiv;
+    }
+    $('#pruefen').hidden = reiter.dataset.ansicht !== 'apps';
+  });
+}
+
 function zeichne(z) {
+  zeichneAchievements(z.achievements);
   for (const [id, li] of zeilen) {
     if (!z.apps.some((a) => a.id === id)) { li.remove(); zeilen.delete(id); }
   }

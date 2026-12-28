@@ -19,8 +19,13 @@ body {
 header {
   -webkit-app-region: drag;
   height: 44px; flex: none; padding: 0 150px 0 24px;
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; gap: 20px;
 }
+#pruefen { margin-left: auto; }
+nav { display: flex; gap: 4px; }
+button.reiter { border-color: transparent; background: transparent; color: var(--leise); padding: 4px 12px; font-size: 13px; }
+button.reiter:hover { color: var(--text); background: rgba(255, 255, 255, .08); }
+button.reiter[aria-current] { color: var(--text); background: rgba(255, 255, 255, .14); }
 header button { -webkit-app-region: no-drag; }
 h1 { font-size: 13px; font-weight: 600; color: var(--blau); }
 main { flex: 1; overflow-y: auto; padding: 12px 24px 24px; }
@@ -86,6 +91,35 @@ button.haupt { min-width: 132px; min-height: 40px; font-weight: 600; flex: none;
 .notizen p { margin: 0 0 6px; }
 .notizen .punkt { padding-left: 14px; text-indent: -14px; }
 .notizen .titel { font-weight: 600; margin-top: 8px; }
+
+#leer { max-width: 52ch; margin: 14vh auto 0; text-align: center; }
+#leer p { margin-top: 8px; color: var(--leise); }
+#erreicht section + section { margin-top: 28px; }
+#erreicht h2 { display: flex; align-items: baseline; gap: 12px; margin: 4px 0 12px; }
+#erreicht h2 span { font-size: 13px; font-weight: 400; color: var(--leise); }
+#erreicht ul { list-style: none; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+.achievement {
+  --metall: var(--farbe);
+  display: flex; align-items: center; gap: 16px;
+  background: var(--flaeche); border-radius: 12px; padding: 14px 16px;
+}
+.achievement.gold { --metall: #ffcf4a; }
+.achievement.silber { --metall: #cfd6e4; }
+.achievement.bronze { --metall: #e0975c; }
+.achievement h3 { font-size: 15px; font-weight: 600; line-height: 1.3; }
+.achievement .beschreibung { font-size: 13px; }
+.achievement h3, .achievement p { overflow-wrap: anywhere; }
+.medaille {
+  width: 56px; height: 56px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; font-size: 26px; font-weight: 700; line-height: 1;
+  color: var(--grund); background: var(--metall);
+  box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--metall) 70%, black);
+}
+.gesperrt .medaille { color: var(--leise); background: transparent; box-shadow: inset 0 0 0 2px var(--rand); filter: grayscale(1); opacity: .6; }
+.gesperrt h3, .gesperrt .beschreibung { color: var(--leise); }
+progress { appearance: none; display: block; width: 100%; height: 6px; margin-top: 6px; border: 0; }
+progress::-webkit-progress-bar { background: rgba(255, 255, 255, .12); border-radius: 3px; }
+progress::-webkit-progress-value { background: var(--farbe); border-radius: 3px; }
 
 ::-webkit-scrollbar { width: 12px; }
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .3); border-radius: 6px; border: 3px solid transparent; background-clip: content-box; }

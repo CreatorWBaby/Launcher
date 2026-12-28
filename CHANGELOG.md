@@ -1,5 +1,9 @@
 # Änderungen
 
+## v1.1.0
+
+- Neuer Bereich „Achievements“: zeigt, was du in den Apps geschafft hast und was noch fehlt
+
 ## v1.0.2
 
 - Die Suche nach Updates verbraucht fast keine GitHub-Abfragen mehr. Vorher war das Limit nach etwa 15 Suchen pro Stunde erreicht

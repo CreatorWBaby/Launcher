@@ -9,15 +9,26 @@
 <body>
   <header>
     <h1>W-BABY Launcher</h1>
+    <nav>
+      <button class="reiter" data-ansicht="apps" aria-current="page">Apps</button>
+      <button class="reiter" data-ansicht="achievements">Achievements</button>
+    </nav>
     <button id="pruefen" class="leise">Nach Updates suchen</button>
   </header>
-  <main>
+  <main id="ansicht-apps">
     <p id="hinweis" role="status" hidden></p>
     <div id="launcher-update" hidden>
       <span></span>
       <button class="haupt"></button>
     </div>
     <ul id="apps"></ul>
+  </main>
+  <main id="ansicht-achievements" hidden>
+    <div id="leer">
+      <h2>Noch keine Achievements</h2>
+      <p>Starte eine App, die Achievements hat. Danach siehst du hier, was du geschafft hast und was noch fehlt.</p>
+    </div>
+    <div id="erreicht"></div>
   </main>
   <footer id="fuss"></footer>
   <template id="vorlage">
@@ -39,6 +50,17 @@
         <button class="leise entfernen">Deinstallieren</button>
       </div>
       <div class="notizen" hidden></div>
+    </li>
+  </template>
+  <template id="vorlage-achievement">
+    <li class="achievement">
+      <div class="medaille" aria-hidden="true"></div>
+      <div class="text">
+        <h3></h3>
+        <p class="beschreibung"></p>
+        <p class="stand"></p>
+        <progress hidden></progress>
+      </div>
     </li>
   </template>
   <script src="app.js"></script>
