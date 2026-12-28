@@ -25,6 +25,42 @@ In `katalog.json` auf `main` einen Eintrag ergänzen. Alle Launcher zeigen die A
 
 Die Versionsnummer kommt aus dem Tag des neuesten Releases (`v1.2.3`). Entwürfe und Vorabversionen zeigt der Launcher nicht an. Jeder Download wird mit der Prüfsumme von GitHub verglichen.
 
+## Achievements liefern
+
+Eine App vergibt und speichert ihre Achievements selbst, der Launcher zeigt sie nur an. Dazu schreibt sie die Datei `%APPDATA%\W-BABY\Achievements\<id>.json`, mit der `id` aus `katalog.json`. Am besten legt sie die vollständige Liste schon beim ersten Start an, damit auch die gesperrten zu sehen sind. Erst als `.tmp` schreiben und dann umbenennen, sonst liest der Launcher vielleicht eine halbe Datei.
+
+```json
+{
+  "format": 1,
+  "app": "germankart",
+  "achievements": [
+    {
+      "id": "inland-cup-gold",
+      "name": "Gold im Inland-Cup",
+      "beschreibung": "Gewinne einen Inland-Cup.",
+      "zeichen": "🏆",
+      "stufe": "gold",
+      "freigeschaltet": "2026-12-28T05:31:00Z",
+      "fortschritt": { "ist": 1, "ziel": 1 },
+      "geheim": false
+    }
+  ]
+}
+```
+
+| Feld | Bedeutung |
+| --- | --- |
+| `id` | Pflicht, Kleinbuchstaben, Ziffern und Bindestrich |
+| `name` | Pflicht, höchstens 80 Zeichen |
+| `beschreibung` | höchstens 200 Zeichen |
+| `zeichen` | ein Emoji oder Buchstabe für die Medaille |
+| `stufe` | `gold`, `silber` oder `bronze` |
+| `freigeschaltet` | Zeitpunkt nach ISO 8601, fehlt oder `null` bei gesperrten |
+| `fortschritt` | ganze Zahlen, erscheint nur bei gesperrten |
+| `geheim` | bei `true` bleiben Name und Beschreibung bis zum Freischalten verborgen |
+
+Höchstens 200 Einträge und 256 KB. Ungültige Einträge lässt der Launcher weg, Texte zeigt er nur als Text an.
+
 ## Neue Launcher-Version veröffentlichen
 
 `version` in `package.json` erhöhen, in `CHANGELOG.md` einen Abschnitt `## v…` ergänzen und auf `main` bringen. Das Release entsteht dann automatisch.

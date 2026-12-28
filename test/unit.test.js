@@ -10,6 +10,7 @@ const { GitHub, ladeDatei } = require('../src/lib/github');
 const { installiereZip, zipEintrag } = require('../src/lib/zip');
 const { leseWerte } = require('../src/lib/windows');
 const { Sperre, ABSTAND_MS } = require('../src/lib/sperre');
+const achievements = require('../src/lib/achievements');
 const { Verwaltung } = require('../src/lib/verwaltung');
 const { zip } = require('./hilfe');
 
@@ -234,4 +235,34 @@ test('Während der Sperre wird nur nach unbekannten Apps gefragt', async () => {
   assert.equal(await v.pruefeNeues({ nurUnbekannte: true }), null);
   assert.equal(fragen, 1);
   assert.deepEqual([v.zustand()[0].geprueft, v.zustand()[0].neu], [true, null]);
+});
+
+test('Achievements: fremde Datei wird geprüft, gekürzt und sortiert', () => {
+  const liste = achievements.pruefe({ format: 1, app: 'a', achievements: [
+    { id: 'offen', name: 'Offen', fortschritt: { ist: 9, ziel: 5 } },
+    { id: 'frei', name: 'Frei\u202e\n<b>x</b>', zeichen: '🏆🏆', stufe: 'gold', freigeschaltet: '2026-12-28T05:31:00Z' },
+    { id: 'geheim', name: 'Verrat', beschreibung: 'Verrat', geheim: true },
+    { id: 'lang', name: 'x'.repeat(500), stufe: 'platin', freigeschaltet: 'gestern', fortschritt: { ist: 'viel', ziel: 0 } },
+    { id: 'frei', name: 'doppelt' }, { id: '../x', name: 'Pfad' }, { id: 'ohne-name' }, { id: 5, name: 'Zahl' }, null, 'text',
+  ] }, 'a');
+  assert.deepEqual(liste.map((e) => e.id), ['offen', 'frei', 'geheim', 'lang']);
+  assert.deepEqual(liste[0].fortschritt, { ist: 5, ziel: 5 });
+  assert.equal(liste[1].name, 'Frei <b>x</b>');
+  assert.equal(liste[1].zeichen, '🏆');
+  assert.ok(!JSON.stringify(liste[2]).includes('Verrat'));
+  assert.deepEqual([liste[3].name.length, liste[3].stufe, liste[3].freigeschaltet, liste[3].fortschritt], [80, null, null, null]);
+});
+
+test('Achievements: fehlende, kaputte, zu große und fremde Dateien ergeben eine leere Ansicht', () => {
+  const ordner = temp();
+  const apps = ['fehlt', 'kaputt', 'gross', 'fremd', 'gut'].map((id) => ({ id, name: id, farbe: '#ffffff' }));
+  const gut = (app) => JSON.stringify({ format: 1, app, achievements: [{ id: 'b', name: 'B' }, { id: 'c', name: 'C', freigeschaltet: '2026-01-01T00:00:00Z' }, { id: 'd', name: 'D', freigeschaltet: '2026-02-01T00:00:00Z' }] });
+  assert.deepEqual(achievements.lies(path.join(ordner, 'gibt-es-nicht'), apps), []);
+  fs.writeFileSync(path.join(ordner, 'kaputt.json'), '{"format":1,');
+  fs.writeFileSync(path.join(ordner, 'gross.json'), gut('gross') + ' '.repeat(300 * 1024));
+  fs.writeFileSync(path.join(ordner, 'fremd.json'), gut('gut'));
+  fs.writeFileSync(path.join(ordner, 'gut.json'), gut('gut'));
+  const a = achievements.lies(ordner, apps);
+  assert.deepEqual(a.map((x) => x.id), ['gut']);
+  assert.deepEqual(a[0].liste.map((e) => e.id), ['d', 'c', 'b']);
 });

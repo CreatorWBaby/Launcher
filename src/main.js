@@ -1,6 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain, net, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const achievements = require('./lib/achievements');
 const katalog = require('./lib/katalog');
 const windows = require('./lib/windows');
 const { GitHub, ladeDatei } = require('./lib/github');
@@ -34,6 +35,7 @@ if (!app.requestSingleInstanceLock()) {
   let sperre;
   let fehler = null;
   let naechsteSuche;
+  let erreicht = [];
   let laedtGerade = null;
 
   const holen = (url, opt) => net.fetch(url, opt);
@@ -53,10 +55,31 @@ if (!app.requestSingleInstanceLock()) {
 
   const daten = () => TEST.daten || path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'W-BABY Launcher');
 
+  // Gemeinsamer Ordner, in den die Apps ihre Achievements schreiben
+  const achievementsOrdner = () => path.join(TEST.daten || app.getPath('appData'), 'W-BABY', 'Achievements');
+
+  function liesAchievements() {
+    erreicht = achievements.lies(achievementsOrdner(), [...verwaltung.apps.values()].map((a) => a.k));
+  }
+
+  function beobachteAchievements() {
+    try {
+      fs.mkdirSync(achievementsOrdner(), { recursive: true });
+      let uhr;
+      fs.watch(achievementsOrdner(), () => {
+        clearTimeout(uhr);
+        uhr = setTimeout(() => { liesAchievements(); melde(); }, 300);
+      }).on('error', () => {});
+    } catch {
+      // Dann aktualisiert sich die Ansicht erst, wenn das Fenster wieder nach vorn kommt
+    }
+  }
+
   function melde() {
     if (!fenster || fenster.isDestroyed()) return;
     fenster.webContents.send('zustand', {
       apps: verwaltung.zustand(),
+      achievements: erreicht,
       hinweis: fehler && hinweis(fehler),
       laedt: !!laedtGerade,
       sperreBis: sperre.bis(),
@@ -87,6 +110,7 @@ if (!app.requestSingleInstanceLock()) {
         verwaltung.setzeKatalog(await katalog.lade({
           fetch: holen, wurzel: WURZEL, cacheDatei: path.join(daten(), 'katalog.json'), url: TEST.katalog,
         }));
+        liesAchievements();
         await verwaltung.pruefeAlleInstalliert();
         fehler = await verwaltung.pruefeNeues({ nurUnbekannte });
         await pruefeLauncher(nurUnbekannte);
@@ -182,7 +206,10 @@ if (!app.requestSingleInstanceLock()) {
     fenster.webContents.on('will-navigate', (e) => e.preventDefault());
     fenster.loadFile(path.join(__dirname, 'ui', 'index.html'));
     // Apps können auch außerhalb des Launchers installiert, aktualisiert oder entfernt werden.
-    fenster.on('focus', () => verwaltung.pruefeAlleInstalliert());
+    fenster.on('focus', () => {
+      liesAchievements();
+      verwaltung.pruefeAlleInstalliert();
+    });
   }
 
   app.on('second-instance', () => {
@@ -205,6 +232,8 @@ if (!app.requestSingleInstanceLock()) {
       appsOrdner: path.join(daten(), 'Apps'), tempOrdner: path.join(daten(), 'temp'),
     });
     verwaltung.setzeKatalog(katalog.mitgeliefert(WURZEL));
+    liesAchievements();
+    beobachteAchievements();
 
     const nurId = (f) => (_e, id) => (typeof id === 'string' ? f(id) : undefined);
     ipcMain.handle('bereit', () => { melde(); aktualisiere(); });
