@@ -32,6 +32,8 @@ async function installerEintrag(appId) {
         version: w.DisplayVersion,
         ordner: w.InstallLocation,
         deinstaller: (w.UninstallString || '').replace(/^"|"$/g, ''),
+        // Für alle Benutzer installiert: Ein Update würde nach Administratorrechten fragen
+        fuerAlle: wurzel === 'HKLM',
       };
     }
   }

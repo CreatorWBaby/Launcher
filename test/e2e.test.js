@@ -36,19 +36,23 @@ function bildschirm(name) {
   execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $r=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $r.Width,$r.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${ziel}')`]);
 }
 
-// Kleines echtes Windows-Programm, das 60 Sekunden läuft
-function testspiel(ordner) {
-  const cs = path.join(ordner, 'spiel.cs');
-  const exe = path.join(ordner, 'GermanKart.exe');
-  fs.writeFileSync(cs, 'class P{static void Main(){System.Threading.Thread.Sleep(60000);}}');
+// Kleines echtes Windows-Programm mit dem angegebenen Rumpf
+function programm(ordner, name, rumpf) {
+  const cs = path.join(ordner, `${name}.cs`);
+  const exe = path.join(ordner, `${name}.exe`);
+  fs.writeFileSync(cs, `class P{static void Main(string[] a){${rumpf}}}`);
   execFileSync('C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe', ['/nologo', '/target:winexe', `/out:${exe}`, cs]);
-  return fs.readFileSync(exe);
+  return exe;
 }
+
+const testspiel = (ordner) => programm(ordner, 'GermanKart', 'System.Threading.Thread.Sleep(60000);');
+
+const GITHUB = { 'User-Agent': 'e2e', ...(process.env.GITHUB_TOKEN && { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }) };
 
 test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15 * 60 * 1000 }, async (t) => {
   fs.mkdirSync(BILDER, { recursive: true });
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher e2e ü '));
-  const exe = testspiel(temp);
+  const exe = fs.readFileSync(testspiel(temp));
   const spiel = { version: '1.0.0', icon: 'germankart.png', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/resources/app.asar': 'kein echtes Archiv' }) };
 
   // Beantwortet GermanKart selbst und reicht alles andere an GitHub weiter
@@ -73,9 +77,7 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
         digest: `sha256:${crypto.createHash('sha256').update(spiel.zip).digest('hex')}`,
       }] }));
     }
-    const headers = { 'User-Agent': 'e2e' };
-    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-    const r = await fetch(`https://api.github.com${req.url}`, { headers });
+    const r = await fetch(`https://api.github.com${req.url}`, { headers: GITHUB });
     res.statusCode = r.status;
     res.end(await r.text());
   });
@@ -101,14 +103,12 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
 
   try {
     await t.test('zeigt den Stand aller Apps', async () => {
-      await warteStand('timetasktweak', 'installiert ist 6.8.3');
       await warteStand('timesaver', 'MB');
       await warteStand('germankart', 'Version 1.0.0');
       await w.screenshot({ path: path.join(BILDER, '1-start.png') });
     });
 
-    await t.test('aktualisiert TimeTaskTweak still', async () => {
-      await knopf('timetasktweak').click();
+    await t.test('aktualisiert das installierte TimeTaskTweak ohne Klick', async () => {
       await warteStand('timetasktweak', 'aktuell', 240);
       assert.notEqual((await installerEintrag(TTT)).version, '6.8.3');
     });
@@ -153,17 +153,17 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       await bis('Knopf wieder frei', () => w.locator('#pruefen').isEnabled(), 30);
       const vorher = apiAnfragen.length;
       await w.locator('#pruefen').click();
-      await warteStand('germankart', 'Version 1.1.0 ist da');
+      await warteStand('germankart', 'sobald du GermanKart schließt');
       assert.deepEqual(apiAnfragen.slice(vorher).map((u) => u.split('/')[3]), ['GermanKart'], 'nur die neue Version kostet eine API-Anfrage');
       await bis('Knopf gesperrt mit Countdown', async () => /^Wieder suchen in 0:\d\d$/.test(await w.locator('#pruefen').textContent()), 10);
       assert.ok(await w.locator('#pruefen').isDisabled());
       await bis('neues Symbol aus dem Katalog', async () => await icon() !== altesIcon, 10);
       await knopf('germankart').click();
       await warteStand('germankart', 'Beende GermanKart zuerst');
+      // Nach dem Schließen kommt das Update von selbst
       beende('GermanKart.exe');
-      await pause(1000);
-      await knopf('germankart').click();
-      await warteStand('germankart', 'Version 1.1.0, aktuell');
+      await warteStand('germankart', 'Version 1.1.0, aktuell', 60);
+      assert.equal(fs.readFileSync(path.join(temp, 'daten', 'Apps', 'germankart', 'resources', 'app.asar'), 'utf8'), 'auch keins');
       await w.screenshot({ path: path.join(BILDER, '5-ende.png') });
     });
 
@@ -255,6 +255,109 @@ test('Das echte GermanKart', { skip: process.platform !== 'win32', timeout: 10 *
     beende('GermanKart.exe');
     await app.close();
     server.close();
+  }
+});
+
+// Ein nachgebautes Release mit einem Installer, der nur mitschreibt, womit er aufgerufen wurde.
+test('Der Launcher aktualisiert sich selbst', { skip: process.platform !== 'win32', timeout: 5 * 60 * 1000 }, async () => {
+  fs.mkdirSync(BILDER, { recursive: true });
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher selbst ü '));
+  const protokoll = path.join(temp, 'aufrufe.txt');
+  const setup = fs.readFileSync(programm(temp, 'setup', `System.IO.File.AppendAllText(@"${protokoll}", string.Join(" ", a) + ";");`));
+  const aufrufe = () => (fs.existsSync(protokoll) ? fs.readFileSync(protokoll, 'utf8').split(';').filter(Boolean) : []);
+  const server = http.createServer((req, res) => {
+    const basis = `http://127.0.0.1:${server.address().port}`;
+    if (req.url === '/setup.exe') return res.end(setup);
+    if (req.url === '/katalog.json') return res.end(fs.readFileSync(path.join(WURZEL, 'katalog.json')));
+    if (!req.url.includes('/CreatorWBaby/Launcher/')) { res.statusCode = 404; return res.end(); }
+    if (req.method === 'HEAD') {
+      res.writeHead(302, { Location: `${basis}/CreatorWBaby/Launcher/releases/tag/v999.0.0` });
+      return res.end();
+    }
+    res.end(JSON.stringify({ tag_name: 'v999.0.0', body: '', assets: [{
+      name: 'W-BABY-Launcher_Installer.exe', size: setup.length, browser_download_url: `${basis}/setup.exe`,
+      digest: `sha256:${crypto.createHash('sha256').update(setup).digest('hex')}`,
+    }] }));
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const basis = `http://127.0.0.1:${server.address().port}`;
+  const starte = async () => {
+    const app = await _electron.launch({
+      executablePath: require('electron'), args: [WURZEL],
+      env: { ...process.env, WBABY_TEST_DATEN: path.join(temp, 'daten'), WBABY_TEST_API: basis, WBABY_TEST_WEB: basis, WBABY_TEST_KATALOG: `${basis}/katalog.json`, WBABY_TEST_SELBST: '1' },
+    });
+    const beendet = new Promise((ok) => app.on('close', () => ok(true)));
+    return { app, w: await app.firstWindow(), beendet };
+  };
+  const banner = (w, text) => w.locator('#launcher-update span', { hasText: text }).waitFor({ timeout: 60000 });
+  const endet = async (l) => assert.ok(await Promise.race([l.beendet, pause(60000)]), 'Launcher beendet sich für das Update');
+
+  let l;
+  try {
+    spawn(testspiel(temp), { detached: true, stdio: 'ignore' }).unref();
+    l = await starte();
+    await banner(l.w, 'sobald du GermanKart schließt');
+    await pause(3000);
+    assert.deepEqual(aufrufe(), [], 'während eines Spiels wird nicht installiert');
+    await l.w.screenshot({ path: path.join(BILDER, '12-wartet.png') });
+    beende('GermanKart.exe');
+    await endet(l);
+    await bis('Installer aufgerufen', () => aufrufe().length === 1, 20);
+    assert.deepEqual(aufrufe(), ['--updated /S --force-run']);
+
+    // Die Version ist immer noch die alte: kein zweiter Versuch ohne Klick
+    l = await starte();
+    await banner(l.w, 'hat nicht geklappt');
+    await pause(5000);
+    assert.equal(aufrufe().length, 1);
+    await l.w.locator('#launcher-update button').click();
+    await endet(l);
+    await bis('Installer noch einmal aufgerufen', () => aufrufe().length === 2, 20);
+  } catch (e) {
+    bildschirm('fehler-selbst.png');
+    throw e;
+  } finally {
+    beende('GermanKart.exe');
+    await l?.app.close().catch(() => {});
+    server.close();
+  }
+});
+
+// Ganz echt: eine ältere Fassung installieren und zusehen, wie sie sich auf die veröffentlichte Version bringt.
+test('Der installierte Launcher aktualisiert sich ohne Klick', { skip: process.platform !== 'win32' || !process.env.LAUNCHER_ALT, timeout: 10 * 60 * 1000 }, async () => {
+  const name = 'W-BABY Launcher.exe';
+  const exe = path.join(process.env.LOCALAPPDATA, 'Programs', 'wbaby-launcher', name);
+  const daten = path.join(process.env.LOCALAPPDATA, 'W-BABY Launcher');
+  const version = () => {
+    try {
+      return execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Item '${exe}').VersionInfo.ProductVersion`], { stdio: 'pipe' }).toString().trim();
+    } catch {
+      return ''; // wird gerade ausgetauscht
+    }
+  };
+
+  // Die Angaben zum Release vorab merken, damit die Testrechner nicht am Abfragelimit scheitern
+  const d = await (await fetch('https://api.github.com/repos/CreatorWBaby/Launcher/releases/latest', { headers: GITHUB })).json();
+  const neu = d.tag_name.replace(/^v/, '');
+  fs.mkdirSync(daten, { recursive: true });
+  for (const f of ['suche.json', 'automatik.json']) fs.rmSync(path.join(daten, f), { force: true });
+  fs.writeFileSync(path.join(daten, 'releases.json'), JSON.stringify({ 'CreatorWBaby/Launcher': { zeit: Date.now(), release: {
+    tag: d.tag_name, text: d.body || '', dateien: d.assets.map((a) => ({ name: a.name, groesse: a.size, digest: a.digest, url: a.browser_download_url })),
+  } } }));
+
+  execFileSync(path.resolve(process.env.LAUNCHER_ALT), ['/S']);
+  await bis('alte Fassung installiert', () => version().startsWith('0.0.1'), 60);
+  try {
+    spawn(exe, { detached: true, stdio: 'ignore' }).unref();
+    await bis(`Launcher ist jetzt ${neu}`, () => version().startsWith(neu), 300);
+    await bis('und läuft wieder', () => laeuft(name), 90);
+    await pause(8000);
+    bildschirm('11-selbst-aktualisiert.png');
+  } catch (e) {
+    bildschirm('fehler-alt.png');
+    throw e;
+  } finally {
+    beende(name);
   }
 });
 

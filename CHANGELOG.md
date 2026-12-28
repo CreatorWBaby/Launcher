@@ -1,5 +1,11 @@
 # Änderungen
 
+## v1.2.0
+
+- Der Launcher aktualisiert sich selbst, ohne Klick. Er startet dabei kurz neu
+- Installierte Apps aktualisieren sich ebenfalls von selbst. Eine laufende App ist erst nach dem Schließen dran, nicht installierte bleiben unangetastet
+- Solange ein Spiel läuft, wird nichts aktualisiert
+
 ## v1.1.1
 
 - GermanKart lässt sich installieren, aktualisieren und entfernen. Vorher brach die Installation mit „Invalid package“ ab

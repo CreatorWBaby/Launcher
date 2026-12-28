@@ -17,6 +17,7 @@ function istGueltig(a) {
     && DATEINAME.test(a.datei)
     && DATEINAME.test(a.exe) && /\.exe$/i.test(a.exe)
     && (a.icon === undefined || (DATEINAME.test(a.icon) && /\.png$/i.test(a.icon)))
+    && (a.spiel === undefined || typeof a.spiel === 'boolean')
     && ((a.art === 'zip' && /\.zip$/i.test(a.datei))
       || (a.art === 'installer' && /\.exe$/i.test(a.datei) && /^\{[0-9A-F-]{36}\}$/i.test(a.appId)));
 }

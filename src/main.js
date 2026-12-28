@@ -4,10 +4,12 @@ const path = require('path');
 const achievements = require('./lib/achievements');
 const katalog = require('./lib/katalog');
 const windows = require('./lib/windows');
-const { GitHub, ladeDatei } = require('./lib/github');
+const { GitHub } = require('./lib/github');
 const { Verwaltung } = require('./lib/verwaltung');
 const { Sperre } = require('./lib/sperre');
-const { vergleiche } = require('./lib/version');
+const { Merker } = require('./lib/merker');
+const { SelbstUpdate } = require('./lib/selbstupdate');
+const { Automatik } = require('./lib/automatik');
 
 const WURZEL = path.join(__dirname, '..');
 const EIGENES_REPO = 'CreatorWBaby/Launcher';
@@ -22,6 +24,7 @@ const TEST = app.isPackaged ? {} : {
   web: process.env.WBABY_TEST_WEB,
   sperreMs: Number(process.env.WBABY_TEST_SPERRE_MS) || undefined,
   katalog: process.env.WBABY_TEST_KATALOG,
+  selbst: !!process.env.WBABY_TEST_SELBST,
 };
 if (TEST.daten) app.setPath('userData', path.join(TEST.daten, 'einstellungen'));
 
@@ -31,7 +34,9 @@ if (!app.requestSingleInstanceLock()) {
   let fenster;
   let verwaltung;
   let github;
-  let eigenesUpdate = null;
+  let merker;
+  let selbst;
+  let automatik;
   let sperre;
   let fehler = null;
   let naechsteSuche;
@@ -83,7 +88,7 @@ if (!app.requestSingleInstanceLock()) {
       hinweis: fehler && hinweis(fehler),
       laedt: !!laedtGerade,
       sperreBis: sperre.bis(),
-      launcher: { version: app.getVersion(), update: eigenesUpdate && { version: eigenesUpdate.version, anteil: eigenesUpdate.anteil, fehler: eigenesUpdate.fehler } },
+      launcher: { version: app.getVersion(), frisch: !!selbst.frisch, update: selbst.zustand() },
     });
   }
 
@@ -120,6 +125,7 @@ if (!app.requestSingleInstanceLock()) {
         laedtGerade = null;
         plane(nurUnbekannte);
         melde();
+        automatik.anstossen();
       }
     })();
     return laedtGerade;
@@ -135,42 +141,29 @@ if (!app.requestSingleInstanceLock()) {
   }
 
   async function pruefeLauncher(nurUnbekannte) {
-    if (eigenesUpdate && eigenesUpdate.anteil !== null) return;
     let neu = github.gemerkt(EIGENES_REPO, EIGENE_DATEI);
     try {
       if (!nurUnbekannte || neu === undefined) neu = await github.neuestes(EIGENES_REPO, EIGENE_DATEI);
     } catch {
       // Ohne Auskunft gilt der gemerkte Stand
     }
-    eigenesUpdate = neu && vergleiche(neu.version, app.getVersion()) > 0 ? { ...neu, anteil: null } : null;
+    selbst.gefunden(neu);
   }
 
-  async function aktualisiereLauncher() {
-    if (!eigenesUpdate || eigenesUpdate.anteil !== null) return;
-    if ([...verwaltung.apps.values()].some((a) => a.arbeit)) {
-      eigenesUpdate.fehler = 'Warte, bis die Apps fertig sind, dann kann der Launcher neu starten.';
-      return melde();
-    }
-    const u = eigenesUpdate;
-    u.fehler = null;
-    u.anteil = 0;
-    melde();
-    try {
-      const ziel = path.join(daten(), 'temp', 'launcher', EIGENE_DATEI);
-      let gezeigt = 0;
-      await ladeDatei({ fetch: holen, datei: u, ziel, fortschritt: (x) => {
-        u.anteil = x;
-        if (x - gezeigt >= 0.01) { gezeigt = x; melde(); }
-      } });
-      await windows.starte(ziel, ['--updated', '/S', '--force-run']);
-      app.quit();
-    } catch (e) {
-      if (e.code === 'PRUEFSUMME') github.vergiss(EIGENES_REPO);
-      u.anteil = null;
-      u.fehler = e.message;
+  // Knopf im Launcher. Wer klickt, will nicht auf ein Spiel warten, nur Installationen der Apps gehen vor.
+  async function launcherVonHand() {
+    if (!selbst.neu || selbst.phase === 'installieren') return;
+    merker.launcher = null;
+    if (!(await selbst.lade())) return;
+    const apps = async () => ([...verwaltung.apps.values()].some((a) => a.arbeit) ? { apps: true } : null);
+    selbst.wartet = await apps();
+    if (selbst.wartet || !(await selbst.installiere(apps))) {
       melde();
+      automatik.anstossen();
     }
   }
+
+  const fensterLage = () => (fenster.isMinimized() ? 'minimiert' : fenster.isFocused() ? 'vorn' : 'hinten');
 
   // Liefert das Symbol als data-URL: mitgeliefert, sonst von GitHub (für später ergänzte Apps)
   async function icon(id) {
@@ -192,7 +185,11 @@ if (!app.requestSingleInstanceLock()) {
   const png = (b) => `data:image/png;base64,${b.toString('base64')}`;
 
   function oeffne() {
+    // Nach einem automatischen Update soll sich der Launcher nicht vor andere Fenster drängen.
+    const lage = selbst.frisch && selbst.frisch.fenster;
+    const leise = lage === 'minimiert' || lage === 'hinten';
     fenster = new BrowserWindow({
+      show: !leise,
       width: 980, height: 660, minWidth: 680, minHeight: 460,
       backgroundColor: '#12141a',
       icon: path.join(WURZEL, 'assets', 'launcher.png'),
@@ -202,13 +199,19 @@ if (!app.requestSingleInstanceLock()) {
       webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true },
     });
     fenster.removeMenu();
+    if (leise) {
+      fenster.once('ready-to-show', () => {
+        fenster.showInactive();
+        if (lage === 'minimiert') fenster.minimize();
+      });
+    }
     fenster.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     fenster.webContents.on('will-navigate', (e) => e.preventDefault());
     fenster.loadFile(path.join(__dirname, 'ui', 'index.html'));
     // Apps können auch außerhalb des Launchers installiert, aktualisiert oder entfernt werden.
     fenster.on('focus', () => {
       liesAchievements();
-      verwaltung.pruefeAlleInstalliert();
+      verwaltung.pruefeAlleInstalliert().then(() => automatik.anstossen());
     });
   }
 
@@ -227,10 +230,17 @@ if (!app.requestSingleInstanceLock()) {
     }
     sperre = new Sperre({ datei: path.join(daten(), 'suche.json') });
     github = new GitHub({ fetch: holen, umleitung, cacheDatei: path.join(daten(), 'releases.json'), api: TEST.api, web: TEST.web });
+    merker = new Merker({ datei: path.join(daten(), 'automatik.json') });
     verwaltung = new Verwaltung({
-      github, windows, fetch: holen, melde, frage,
-      appsOrdner: path.join(daten(), 'Apps'), tempOrdner: path.join(daten(), 'temp'),
+      github, windows, fetch: holen, melde, frage, merker,
+      appsOrdner: path.join(daten(), 'Apps'), updateOrdner: path.join(daten(), 'update'),
     });
+    selbst = new SelbstUpdate({
+      version: app.getVersion(), ordner: path.join(daten(), 'update', 'launcher'), datei: EIGENE_DATEI,
+      repo: EIGENES_REPO, fetch: holen, windows, github, merker, fensterLage, melde, beenden: () => app.quit(),
+    });
+    // Im Entwicklungsbetrieb aktualisiert sich der Launcher nicht von selbst.
+    automatik = new Automatik({ verwaltung, selbst, windows, melde, selbstAuto: app.isPackaged || !!TEST.selbst });
     verwaltung.setzeKatalog(katalog.mitgeliefert(WURZEL));
     liesAchievements();
     beobachteAchievements();
@@ -241,9 +251,12 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('icon', nurId(icon));
     ipcMain.handle('installieren', nurId((id) => verwaltung.installiere(id)));
     ipcMain.handle('abbrechen', nurId((id) => verwaltung.brichAb(id)));
-    ipcMain.handle('starten', nurId((id) => verwaltung.starte(id)));
+    ipcMain.handle('starten', nurId(async (id) => {
+      await verwaltung.starteOhneUpdate(id);
+      automatik.anstossen();
+    }));
     ipcMain.handle('entfernen', nurId((id) => verwaltung.entferne(id)));
-    ipcMain.handle('launcher-aktualisieren', aktualisiereLauncher);
+    ipcMain.handle('launcher-aktualisieren', launcherVonHand);
     ipcMain.handle('github', nurId((id) => {
       const a = verwaltung.apps.get(id);
       if (a) shell.openExternal(`https://github.com/${a.k.repo}`);

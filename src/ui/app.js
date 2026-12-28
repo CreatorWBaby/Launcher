@@ -23,7 +23,9 @@ function hauptaktion(a) {
 
 function stand(a) {
   if (a.fehler) return a.fehler;
+  if (a.arbeit && a.arbeit.auto && a.arbeit.art === 'laden') return `Update ${a.neu.version} wird geladen: ${prozent(a.arbeit.anteil || 0)} von ${mb(a.neu.groesse)}`;
   if (a.arbeit) return ARBEIT[a.arbeit.art](a);
+  if (a.update && a.wartet) return `Version ${a.neu.version} ist da. Das Update startet, sobald du ${a.wartet} schließt.`;
   if (a.update) return `Version ${a.neu.version} ist da, installiert ist ${a.installiert}`;
   if (a.installiert) return `Version ${a.installiert}${a.geprueft && a.neu ? ', aktuell' : ''}`;
   if (a.neu) return `Version ${a.neu.version}, ${mb(a.neu.groesse)}`;
@@ -166,7 +168,8 @@ function zeichne(z) {
     $('.neues', li).hidden = !nt;
     if (!nt) $('.notizen', li).hidden = true;
     if (li.notiz !== nt) { li.notiz = nt; notizen($('.notizen', li), nt); }
-    $('.trotzdem', li).hidden = !a.update || !!a.arbeit;
+    // Auch während ein automatisches Update lädt, kommt man noch ins Spiel
+    $('.trotzdem', li).hidden = !a.update || (!!a.arbeit && !(a.arbeit.auto && a.arbeit.art === 'laden'));
     $('.entfernen', li).hidden = !a.installiert || !!a.arbeit;
   });
 
@@ -178,12 +181,24 @@ function zeichne(z) {
   const u = z.launcher.update;
   $('#launcher-update').hidden = !u;
   if (u) {
-    $('#launcher-update span').textContent = u.fehler || `Launcher ${u.version} ist da. Er startet nach dem Update neu.`;
-    const k = $('#launcher-update button');
-    k.disabled = u.anteil !== null;
-    k.textContent = u.anteil === null ? 'Launcher aktualisieren' : prozent(u.anteil);
+    const [text, knopf] = launcherStand(u);
+    $('#launcher-update span').textContent = text;
+    $('#launcher-update button').hidden = !knopf;
+    $('#launcher-update button').textContent = knopf || '';
   }
-  $('#fuss').textContent = `Version ${z.launcher.version}`;
+  $('#fuss').textContent = `Version ${z.launcher.version}${z.launcher.frisch ? ', gerade aktualisiert' : ''}. Updates installieren sich von selbst.`;
+}
+
+// Text und Knopf für das Update des Launchers
+function launcherStand(u) {
+  const was = `Launcher ${u.version}`;
+  if (u.phase === 'laden') return [`${was} wird geladen: ${prozent(u.anteil)}. Danach startet er neu.`];
+  if (u.phase === 'installieren') return [`${was} wird installiert. Er startet gleich neu.`];
+  if (u.fehler) return [u.fehler, 'Noch einmal versuchen'];
+  if (u.wartet && u.wartet.apps) return [`${was} wird installiert, sobald die Apps fertig sind.`];
+  if (u.wartet) return [`${was} wird installiert, sobald du ${u.wartet.spiel} schließt.`, 'Jetzt installieren'];
+  if (u.gescheitert) return [`Das automatische Update auf ${was} hat nicht geklappt.`, 'Noch einmal versuchen'];
+  return [`${was} ist da. Er startet nach dem Update neu.`, 'Launcher aktualisieren'];
 }
 
 $('#pruefen').addEventListener('click', () => L.neuPruefen());
