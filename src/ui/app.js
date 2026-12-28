@@ -1,0 +1,123 @@
+const L = window.launcher;
+const $ = (s, w = document) => w.querySelector(s);
+const zeilen = new Map();
+
+const mb = (b) => `${Math.max(1, Math.round(b / 1e6))} MB`;
+const prozent = (x) => `${Math.floor(x * 100)} %`;
+
+const ARBEIT = {
+  laden: (a) => `Wird geladen: ${prozent(a.arbeit.anteil || 0)} von ${mb(a.neu.groesse)}`,
+  installieren: (a) => (a.installiert ? 'Update wird installiert' : 'Wird installiert. Folge dem Installer, falls sich einer öffnet.'),
+  starten: () => 'Wird gestartet',
+  entfernen: () => 'Wird entfernt',
+};
+
+// Eine einzige Hauptaktion pro App
+function hauptaktion(a) {
+  if (a.arbeit) return a.arbeit.art === 'laden' ? ['Abbrechen', L.abbrechen] : [null];
+  if (a.update) return ['Aktualisieren', L.installieren, true];
+  if (a.installiert) return ['Starten', L.starten, true];
+  if (a.neu) return ['Installieren', L.installieren];
+  return [null];
+}
+
+function stand(a) {
+  if (a.fehler) return a.fehler;
+  if (a.arbeit) return ARBEIT[a.arbeit.art](a);
+  if (a.update) return `Version ${a.neu.version} ist da, installiert ist ${a.installiert}`;
+  if (a.installiert) return `Version ${a.installiert}${a.geprueft && a.neu ? ', aktuell' : ''}`;
+  if (a.neu) return `Version ${a.neu.version}, ${mb(a.neu.groesse)}`;
+  return a.geprueft ? 'Noch nicht erschienen' : 'Noch keine Angaben von GitHub';
+}
+
+function notizen(ziel, text) {
+  ziel.replaceChildren();
+  for (const roh of text.split(/\r?\n/)) {
+    const zeile = roh.trim().replace(/\*\*|`/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+    if (!zeile) continue;
+    const p = document.createElement('p');
+    const punkt = /^[-*]\s+/.test(zeile);
+    const titel = /^#+\s+/.test(zeile);
+    p.className = punkt ? 'punkt' : titel ? 'titel' : '';
+    p.textContent = punkt ? `•  ${zeile.replace(/^[-*]\s+/, '')}` : zeile.replace(/^#+\s+/, '');
+    ziel.append(p);
+  }
+}
+
+function neueZeile(a) {
+  const li = $('#vorlage').content.firstElementChild.cloneNode(true);
+  li.dataset.id = a.id;
+  $('.icon', li).textContent = a.name[0];
+  L.icon(a.id).then((url) => {
+    if (!url) return;
+    const img = new Image();
+    img.alt = '';
+    img.src = url;
+    $('.icon', li).classList.add('bild');
+    $('.icon', li).replaceChildren(img);
+  });
+  $('button.haupt', li).addEventListener('click', () => li.aktion?.(a.id));
+  $('.trotzdem', li).addEventListener('click', () => L.starten(a.id));
+  $('.github', li).addEventListener('click', () => L.github(a.id));
+  $('.entfernen', li).addEventListener('click', () => L.entfernen(a.id));
+  $('.neues', li).addEventListener('click', (e) => {
+    const n = $('.notizen', li);
+    n.hidden = !n.hidden;
+    e.target.setAttribute('aria-expanded', String(!n.hidden));
+  });
+  return li;
+}
+
+function zeichne(z) {
+  for (const [id, li] of zeilen) {
+    if (!z.apps.some((a) => a.id === id)) { li.remove(); zeilen.delete(id); }
+  }
+  z.apps.forEach((a, i) => {
+    let li = zeilen.get(a.id);
+    if (!li) zeilen.set(a.id, li = neueZeile(a));
+    if ($('#apps').children[i] !== li) $('#apps').insertBefore(li, $('#apps').children[i] || null);
+
+    li.style.setProperty('--farbe', a.farbe);
+    li.style.setProperty('--anteil', a.arbeit ? (a.arbeit.art === 'laden' ? a.arbeit.anteil || 0 : 1) : 0);
+    li.classList.toggle('arbeitet', !!a.arbeit);
+    li.classList.toggle('wartet', !!a.arbeit && a.arbeit.art !== 'laden');
+    $('h2', li).textContent = a.name;
+    $('.beschreibung', li).textContent = a.beschreibung;
+    $('.stand', li).textContent = stand(a);
+    $('.stand', li).classList.toggle('fehler', !!a.fehler);
+
+    const [text, aktion, betont] = hauptaktion(a);
+    const knopf = $('button.haupt', li);
+    knopf.hidden = !text;
+    knopf.textContent = text || '';
+    knopf.classList.toggle('betont', !!betont);
+    li.aktion = aktion;
+
+    const nt = (a.neu && a.neu.text.trim()) || '';
+    $('.neues', li).hidden = !nt;
+    if (!nt) $('.notizen', li).hidden = true;
+    if (li.notiz !== nt) { li.notiz = nt; notizen($('.notizen', li), nt); }
+    $('.trotzdem', li).hidden = !a.update || !!a.arbeit;
+    $('.entfernen', li).hidden = !a.installiert || !!a.arbeit;
+  });
+
+  $('#pruefen').disabled = z.laedt;
+  $('#pruefen').textContent = z.laedt ? 'Suche nach Updates' : 'Nach Updates suchen';
+  $('#hinweis').hidden = !z.offline;
+  $('#hinweis').textContent = 'GitHub ist gerade nicht erreichbar. Installierte Apps kannst du trotzdem starten.';
+
+  const u = z.launcher.update;
+  $('#launcher-update').hidden = !u;
+  if (u) {
+    $('#launcher-update span').textContent = u.fehler || `Launcher ${u.version} ist da. Er startet nach dem Update neu.`;
+    const k = $('#launcher-update button');
+    k.disabled = u.anteil !== null;
+    k.textContent = u.anteil === null ? 'Launcher aktualisieren' : prozent(u.anteil);
+  }
+  $('#fuss').textContent = `Version ${z.launcher.version}`;
+}
+
+$('#pruefen').addEventListener('click', () => L.neuPruefen());
+$('#launcher-update button').addEventListener('click', () => L.launcherAktualisieren());
+L.beiZustand(zeichne);
+L.bereit();

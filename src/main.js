@@ -1,0 +1,181 @@
+const { app, BrowserWindow, dialog, ipcMain, net, shell } = require('electron');
+const fs = require('fs');
+const path = require('path');
+const katalog = require('./lib/katalog');
+const windows = require('./lib/windows');
+const { GitHub, ladeDatei } = require('./lib/github');
+const { Verwaltung } = require('./lib/verwaltung');
+const { vergleiche } = require('./lib/version');
+
+const WURZEL = path.join(__dirname, '..');
+const EIGENES_REPO = 'CreatorWBaby/Launcher';
+const EIGENE_DATEI = 'W-BABY-Launcher_Installer.exe';
+const NACHSEHEN_ALLE_MS = 30 * 60 * 1000;
+
+// Schalter für die Tests. In der ausgelieferten EXE sind sie abgeschaltet.
+const TEST = app.isPackaged ? {} : {
+  daten: process.env.WBABY_TEST_DATEN,
+  api: process.env.WBABY_TEST_API,
+  katalog: process.env.WBABY_TEST_KATALOG,
+};
+if (TEST.daten) app.setPath('userData', path.join(TEST.daten, 'einstellungen'));
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  let fenster;
+  let verwaltung;
+  let github;
+  let eigenesUpdate = null;
+  let offline = false;
+  let laedtGerade = null;
+
+  const holen = (url, opt) => net.fetch(url, opt);
+  const daten = () => TEST.daten || path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'W-BABY Launcher');
+
+  function melde() {
+    if (!fenster || fenster.isDestroyed()) return;
+    fenster.webContents.send('zustand', {
+      apps: verwaltung.zustand(),
+      offline,
+      laedt: !!laedtGerade,
+      launcher: { version: app.getVersion(), update: eigenesUpdate && { version: eigenesUpdate.version, anteil: eigenesUpdate.anteil, fehler: eigenesUpdate.fehler } },
+    });
+  }
+
+  async function frage({ text, detail, ja }) {
+    const { response } = await dialog.showMessageBox(fenster, {
+      type: 'question', message: text, detail, buttons: [ja, 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true,
+    });
+    return response === 0;
+  }
+
+  function aktualisiere() {
+    laedtGerade ??= (async () => {
+      melde();
+      try {
+        verwaltung.setzeKatalog(await katalog.lade({
+          fetch: holen, wurzel: WURZEL, cacheDatei: path.join(daten(), 'katalog.json'), url: TEST.katalog,
+        }));
+        await verwaltung.pruefeAlleInstalliert();
+        offline = !(await verwaltung.pruefeNeues());
+        await pruefeLauncher();
+      } finally {
+        laedtGerade = null;
+        melde();
+      }
+    })();
+    return laedtGerade;
+  }
+
+  async function pruefeLauncher() {
+    if (eigenesUpdate && eigenesUpdate.anteil !== null) return;
+    try {
+      const neu = await github.neuestes(EIGENES_REPO, EIGENE_DATEI);
+      eigenesUpdate = neu && vergleiche(neu.version, app.getVersion()) > 0 ? { ...neu, anteil: null } : null;
+    } catch {
+      // Ohne Verbindung bleibt der Launcher auf seinem Stand
+    }
+  }
+
+  async function aktualisiereLauncher() {
+    if (!eigenesUpdate || eigenesUpdate.anteil !== null) return;
+    if ([...verwaltung.apps.values()].some((a) => a.arbeit)) {
+      eigenesUpdate.fehler = 'Warte, bis die Apps fertig sind, dann kann der Launcher neu starten.';
+      return melde();
+    }
+    const u = eigenesUpdate;
+    u.fehler = null;
+    u.anteil = 0;
+    melde();
+    try {
+      const ziel = path.join(daten(), 'temp', 'launcher', EIGENE_DATEI);
+      let gezeigt = 0;
+      await ladeDatei({ fetch: holen, datei: u, ziel, fortschritt: (x) => {
+        u.anteil = x;
+        if (x - gezeigt >= 0.01) { gezeigt = x; melde(); }
+      } });
+      await windows.starte(ziel, ['--updated', '/S', '--force-run']);
+      app.quit();
+    } catch (e) {
+      u.anteil = null;
+      u.fehler = e.message;
+      melde();
+    }
+  }
+
+  // Liefert das Symbol als data-URL: mitgeliefert, sonst von GitHub (für später ergänzte Apps)
+  async function icon(id) {
+    const a = verwaltung.apps.get(id);
+    if (!a || !a.k.icon) return null;
+    const lokal = [path.join(WURZEL, 'assets', 'icons', a.k.icon), path.join(daten(), 'icons', a.k.icon)];
+    for (const p of lokal) if (fs.existsSync(p)) return png(fs.readFileSync(p));
+    try {
+      const res = await holen(katalog.ICON_URL + encodeURIComponent(a.k.icon));
+      const bild = Buffer.from(await res.arrayBuffer());
+      if (!res.ok || bild.length > 2e6 || bild.readUInt32BE(0) !== 0x89504e47) return null;
+      fs.mkdirSync(path.dirname(lokal[1]), { recursive: true });
+      fs.writeFileSync(lokal[1], bild);
+      return png(bild);
+    } catch {
+      return null;
+    }
+  }
+  const png = (b) => `data:image/png;base64,${b.toString('base64')}`;
+
+  function oeffne() {
+    fenster = new BrowserWindow({
+      width: 980, height: 660, minWidth: 680, minHeight: 460,
+      backgroundColor: '#12141a',
+      icon: path.join(WURZEL, 'assets', 'launcher.png'),
+      title: 'W-BABY Launcher',
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: '#12141a', symbolColor: '#e8ecf4', height: 44 },
+      webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true },
+    });
+    fenster.removeMenu();
+    fenster.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    fenster.webContents.on('will-navigate', (e) => e.preventDefault());
+    fenster.loadFile(path.join(__dirname, 'ui', 'index.html'));
+    // Apps können auch außerhalb des Launchers installiert, aktualisiert oder entfernt werden.
+    fenster.on('focus', () => verwaltung.pruefeAlleInstalliert());
+  }
+
+  app.on('second-instance', () => {
+    if (fenster.isMinimized()) fenster.restore();
+    fenster.focus();
+  });
+  app.on('window-all-closed', () => app.quit());
+
+  app.whenReady().then(() => {
+    app.setAppUserModelId('de.wbaby.launcher');
+    try {
+      fs.rmSync(path.join(daten(), 'temp'), { recursive: true, force: true });
+    } catch {
+      // Ein noch offener Installer hält seine Datei fest. Beim nächsten Start klappt es.
+    }
+    github = new GitHub({ fetch: holen, cacheDatei: path.join(daten(), 'releases.json'), api: TEST.api });
+    verwaltung = new Verwaltung({
+      github, windows, fetch: holen, melde, frage,
+      appsOrdner: path.join(daten(), 'Apps'), tempOrdner: path.join(daten(), 'temp'),
+    });
+    verwaltung.setzeKatalog(katalog.mitgeliefert(WURZEL));
+
+    const nurId = (f) => (_e, id) => (typeof id === 'string' ? f(id) : undefined);
+    ipcMain.handle('bereit', () => { melde(); aktualisiere(); });
+    ipcMain.handle('neu-pruefen', aktualisiere);
+    ipcMain.handle('icon', nurId(icon));
+    ipcMain.handle('installieren', nurId((id) => verwaltung.installiere(id)));
+    ipcMain.handle('abbrechen', nurId((id) => verwaltung.brichAb(id)));
+    ipcMain.handle('starten', nurId((id) => verwaltung.starte(id)));
+    ipcMain.handle('entfernen', nurId((id) => verwaltung.entferne(id)));
+    ipcMain.handle('launcher-aktualisieren', aktualisiereLauncher);
+    ipcMain.handle('github', nurId((id) => {
+      const a = verwaltung.apps.get(id);
+      if (a) shell.openExternal(`https://github.com/${a.k.repo}`);
+    }));
+
+    oeffne();
+    setInterval(aktualisiere, NACHSEHEN_ALLE_MS);
+  });
+}
