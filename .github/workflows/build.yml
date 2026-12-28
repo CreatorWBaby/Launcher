@@ -28,6 +28,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: Ältere Fassung bauen, um das Selbst-Update zu prüfen
+        shell: bash
         run: npm run build -- -c.extraMetadata.version=0.0.1 -c.directories.output=dist-alt
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
