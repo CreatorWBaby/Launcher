@@ -1,5 +1,5 @@
-// Steuert den echten Launcher unter Windows und installiert dabei die echten Releases von
-// TimeTaskTweak und TimeSaver. GermanKart wird durch ein kleines Testprogramm ersetzt.
+// Steuert den echten Launcher unter Windows und installiert dabei die echten Releases.
+// Für die Update-Abläufe ersetzt zuerst ein kleines Testprogramm GermanKart, danach folgt das echte Spiel.
 // Verändert den PC, auf dem er läuft: nur in GitHub Actions ausführen.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -49,7 +49,7 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
   fs.mkdirSync(BILDER, { recursive: true });
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher e2e ü '));
   const exe = testspiel(temp);
-  const spiel = { version: '1.0.0', icon: 'germankart.png', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/a.txt': '1' }) };
+  const spiel = { version: '1.0.0', icon: 'germankart.png', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/resources/app.asar': 'kein echtes Archiv' }) };
 
   // Beantwortet GermanKart selbst und reicht alles andere an GitHub weiter
   const apiAnfragen = [];
@@ -137,6 +137,10 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
     });
 
     await t.test('installiert, startet und aktualisiert GermanKart aus der ZIP', async () => {
+      // Reste eines abgebrochenen Versuchs dürfen die Installation nicht stören
+      const rest = path.join(temp, 'daten', 'Apps', 'germankart.neu', 'resources');
+      fs.mkdirSync(rest, { recursive: true });
+      fs.writeFileSync(path.join(rest, 'app.asar'), 'halb');
       await knopf('germankart').click();
       await warteStand('germankart', 'Version 1.0.0, aktuell');
       await knopf('germankart').click();
@@ -145,7 +149,7 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       const altesIcon = await icon();
       spiel.icon = 'timesaver.png';
       spiel.version = '1.1.0';
-      spiel.zip = zip({ 'GermanKart.exe': exe });
+      spiel.zip = zip({ 'GermanKart.exe': exe, 'resources/app.asar': 'auch keins' });
       await bis('Knopf wieder frei', () => w.locator('#pruefen').isEnabled(), 30);
       const vorher = apiAnfragen.length;
       await w.locator('#pruefen').click();
@@ -186,6 +190,69 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
     throw e;
   } finally {
     ['GermanKart.exe', 'TimeSaver.exe', 'TimeTaskTweak.exe', 'TimeSaver_Installer.exe'].forEach(beende);
+    await app.close();
+    server.close();
+  }
+});
+
+// Das echte Spiel: installieren, starten, Achievements ansehen, entfernen. Ohne Testdaten, mit den echten Ordnern.
+test('Das echte GermanKart', { skip: process.platform !== 'win32', timeout: 10 * 60 * 1000 }, async () => {
+  // Nur die API läuft über einen Vermittler, damit sie auf den geteilten Testrechnern nicht am Limit scheitert
+  const server = http.createServer(async (req, res) => {
+    const headers = { 'User-Agent': 'e2e' };
+    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    const r = await fetch(`https://api.github.com${req.url}`, { headers });
+    res.statusCode = r.status;
+    res.end(await r.text());
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const spiel = path.join(process.env.LOCALAPPDATA, 'W-BABY Launcher', 'Apps', 'germankart');
+  const datei = path.join(process.env.APPDATA, 'W-BABY', 'Achievements', 'germankart.json');
+  fs.rmSync(datei, { force: true });
+
+  const app = await _electron.launch({
+    executablePath: require('electron'), args: [WURZEL],
+    env: { ...process.env, WBABY_TEST_API: `http://127.0.0.1:${server.address().port}` },
+  });
+  const w = await app.firstWindow();
+  const zeile = w.locator('[data-id=germankart]');
+  const stand = () => zeile.locator('.stand').textContent();
+  try {
+    await bis('GermanKart angeboten', async () => (await zeile.locator('button.haupt').textContent()) === 'Installieren', 60);
+    await zeile.locator('button.haupt').click();
+    await bis('GermanKart installiert', async () => {
+      if (await zeile.locator('.stand.fehler').count()) throw new Error(await stand());
+      return (await stand()).includes('aktuell');
+    }, 240);
+
+    await zeile.locator('button.haupt').click();
+    await bis('Spiel läuft', () => laeuft('GermanKart.exe'), 30);
+    await pause(8000);
+    assert.ok(await laeuft('GermanKart.exe'), 'Spiel läuft nach 8 Sekunden noch');
+    bildschirm('9-germankart.png');
+    beende('GermanKart.exe');
+    await pause(2000);
+
+    // Die Testrechner haben keine Grafikkarte. Mit diesen Schaltern rechnet der Prozessor das Bild.
+    spawn(path.join(spiel, 'GermanKart.exe'), ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'], { detached: true, stdio: 'ignore' }).unref();
+    await bis('Spiel schreibt seine Achievements', () => fs.existsSync(datei), 180);
+    beende('GermanKart.exe');
+
+    await w.locator('[data-ansicht=achievements]').click();
+    const anzahl = JSON.parse(fs.readFileSync(datei, 'utf8')).achievements.length;
+    assert.ok(anzahl > 20);
+    await bis('alle Achievements im Launcher', async () => await w.locator('.achievement').count() === anzahl, 15);
+    await w.screenshot({ path: path.join(BILDER, '10-germankart-achievements.png') });
+
+    await w.locator('[data-ansicht=apps]').click();
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
+    await zeile.locator('.entfernen').click();
+    await bis('GermanKart entfernt', () => !fs.existsSync(spiel), 60);
+  } catch (e) {
+    bildschirm('fehler-germankart.png');
+    throw e;
+  } finally {
+    beende('GermanKart.exe');
     await app.close();
     server.close();
   }

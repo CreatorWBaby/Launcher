@@ -1,5 +1,9 @@
 # Änderungen
 
+## v1.1.1
+
+- GermanKart lässt sich installieren, aktualisieren und entfernen. Vorher brach die Installation mit „Invalid package“ ab
+
 ## v1.1.0
 
 - Neuer Bereich „Achievements“: zeigt, was du in den Apps geschafft hast und was noch fehlt

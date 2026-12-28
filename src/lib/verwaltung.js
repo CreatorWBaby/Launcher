@@ -1,4 +1,5 @@
 const fs = require('fs');
+const dateien = require('./dateien');
 const path = require('path');
 const { ladeDatei } = require('./github');
 const { installiereZip, zipEintrag } = require('./zip');
@@ -169,7 +170,7 @@ class Verwaltung {
         detail: 'Das Programm wird gelöscht. Du kannst es jederzeit wieder installieren.',
         ja: 'Entfernen',
       });
-      if (ja) await fs.promises.rm(this.ziel(a.k), { recursive: true, force: true });
+      if (ja) await dateien.promises.rm(this.ziel(a.k), { recursive: true, force: true });
     });
   }
 }
