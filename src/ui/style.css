@@ -1,0 +1,96 @@
+/* Farben und Schrift wie in TimeTaskTweak und TimeSaver */
+:root {
+  --grund: #12141a;
+  --flaeche: #1b1e27;
+  --rand: rgba(255, 255, 255, .14);
+  --text: #e8ecf4;
+  --leise: #9aa3b5;
+  --blau: #7fb2ff;
+  --fehler: #ff9d9d;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body {
+  height: 100vh; display: flex; flex-direction: column;
+  background: var(--grund); color: var(--text);
+  font: 14px/1.45 'Segoe UI', system-ui, sans-serif;
+  user-select: none; cursor: default;
+}
+header {
+  -webkit-app-region: drag;
+  height: 44px; flex: none; padding: 0 150px 0 24px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+header button { -webkit-app-region: no-drag; }
+h1 { font-size: 13px; font-weight: 600; color: var(--blau); }
+main { flex: 1; overflow-y: auto; padding: 12px 24px 24px; }
+footer { flex: none; padding: 8px 24px 12px; font-size: 12px; color: var(--leise); }
+
+button {
+  font: inherit; color: var(--text); border-radius: 8px;
+  border: 1px solid var(--rand); background: rgba(255, 255, 255, .1); padding: 6px 14px;
+}
+button:hover { background: rgba(255, 255, 255, .2); }
+button:focus-visible { outline: 2px solid var(--blau); outline-offset: 2px; }
+button:disabled { color: var(--leise); background: transparent; }
+button.leise { border-color: transparent; background: transparent; color: var(--leise); padding: 4px 8px; font-size: 13px; }
+button.leise:hover:not(:disabled) { color: var(--text); background: rgba(255, 255, 255, .08); }
+
+#hinweis { padding: 0 0 12px; color: var(--leise); }
+#launcher-update {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 12px 10px 16px; margin-bottom: 12px;
+  border: 1px solid var(--blau); border-radius: 10px;
+}
+
+#apps { list-style: none; padding: 0; display: grid; gap: 12px; }
+.app {
+  --farbe: var(--blau);
+  position: relative; overflow: hidden; isolation: isolate;
+  background: var(--flaeche); border-radius: 14px; padding: 18px 20px 10px;
+}
+/* Beim Laden füllt sich die ganze Zeile in der Farbe der App */
+.balken {
+  position: absolute; inset: 0; z-index: -1; opacity: 0;
+  background: color-mix(in srgb, var(--farbe) 34%, var(--flaeche));
+  transform: scaleX(var(--anteil, 0)); transform-origin: left;
+  transition: transform .2s linear, opacity .4s;
+}
+.app.arbeitet .balken { opacity: 1; }
+.app.wartet .balken { animation: puls 1.6s ease-in-out infinite alternate; }
+@keyframes puls { from { opacity: .35; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .app.wartet .balken { animation: none; } }
+
+.zeile { display: flex; align-items: center; gap: 20px; }
+.icon {
+  width: 76px; height: 76px; flex: none; border-radius: 18px;
+  display: grid; place-items: center;
+  font-size: 40px; font-weight: 700; color: var(--grund); background: var(--farbe);
+}
+.icon.bild { background: none; }
+.icon img { width: 100%; height: 100%; display: block; }
+.text { flex: 1; min-width: 0; }
+h2 { font-size: 21px; font-weight: 600; line-height: 1.25; }
+.stand { color: var(--leise); font-size: 13px; margin-top: 3px; user-select: text; }
+.app.arbeitet .stand, .app.arbeitet button.leise { color: var(--text); }
+.stand.fehler { color: var(--fehler); }
+button.haupt { min-width: 132px; min-height: 40px; font-weight: 600; flex: none; }
+.app button.haupt.betont, #launcher-update button.haupt { background: var(--farbe, var(--blau)); border-color: transparent; color: #0d0f14; }
+.app button.haupt.betont:hover, #launcher-update button.haupt:hover { background: color-mix(in srgb, var(--farbe, var(--blau)) 80%, white); }
+.mehr { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0 88px; min-height: 29px; }
+.notizen {
+  margin: 6px 0 8px 96px; max-width: 72ch; max-height: 220px; overflow-y: auto;
+  color: var(--text); font-size: 13px; user-select: text;
+}
+.notizen p { margin: 0 0 6px; }
+.notizen .punkt { padding-left: 14px; text-indent: -14px; }
+.notizen .titel { font-weight: 600; margin-top: 8px; }
+
+::-webkit-scrollbar { width: 12px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .3); border-radius: 6px; border: 3px solid transparent; background-clip: content-box; }
+
+@media (max-width: 760px) {
+  .icon { width: 56px; height: 56px; border-radius: 14px; font-size: 28px; }
+  .mehr { margin-left: 68px; }
+  .notizen { margin-left: 76px; }
+}

@@ -1,0 +1,46 @@
+{
+  "name": "wbaby-launcher",
+  "productName": "W-BABY Launcher",
+  "version": "1.0.0",
+  "description": "Lädt die Programme von W-BABY herunter, startet sie und hält sie aktuell.",
+  "author": "W-BABY",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/unit.test.js",
+    "e2e": "node --test test/e2e.test.js",
+    "build": "electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "yauzl": "3.4.0"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1"
+  },
+  "build": {
+    "appId": "de.wbaby.launcher",
+    "files": [
+      "src/**",
+      "assets/**",
+      "katalog.json"
+    ],
+    "electronLanguages": [
+      "de",
+      "en-US"
+    ],
+    "win": {
+      "icon": "assets/launcher.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "W-BABY Launcher",
+      "artifactName": "W-BABY-Launcher_Installer.exe",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

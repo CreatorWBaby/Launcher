@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "apps": [
+    {
+      "id": "germankart",
+      "name": "GermanKart",
+      "beschreibung": "Kart-Rennen durch alle 16 Bundesländer, allein oder online.",
+      "farbe": "#ffb340",
+      "repo": "CreatorWBaby/GermanKart",
+      "art": "zip",
+      "datei": "GermanKart-win-x64.zip",
+      "exe": "GermanKart.exe"
+    },
+    {
+      "id": "timetasktweak",
+      "name": "TimeTaskTweak",
+      "beschreibung": "Zeigt Maus-, Tastatur- und GPU-Latenz an und senkt sie per Schalter.",
+      "farbe": "#a98bff",
+      "icon": "timetasktweak.png",
+      "repo": "CreatorWBaby/TimeTaskTweak",
+      "art": "installer",
+      "datei": "TimeTaskTweak_Installer.exe",
+      "exe": "TimeTaskTweak.exe",
+      "appId": "{B3F1C2D4-7A55-4E0B-9C1E-5D2A8F6E1A11}"
+    },
+    {
+      "id": "timesaver",
+      "name": "TimeSaver",
+      "beschreibung": "Merkt sich deine Programme und richtet sie nach dem Neuaufsetzen wieder ein.",
+      "farbe": "#7fb2ff",
+      "icon": "timesaver.png",
+      "repo": "CreatorWBaby/TimeSaver",
+      "art": "installer",
+      "datei": "TimeSaver_Installer.exe",
+      "exe": "TimeSaver.exe",
+      "appId": "{6C2E0B7A-3F1D-4A9B-8E52-1D7C9A4F0B21}"
+    }
+  ]
+}

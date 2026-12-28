@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:">
+  <title>W-BABY Launcher</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>W-BABY Launcher</h1>
+    <button id="pruefen" class="leise">Nach Updates suchen</button>
+  </header>
+  <main>
+    <p id="hinweis" role="status" hidden></p>
+    <div id="launcher-update" hidden>
+      <span></span>
+      <button class="haupt"></button>
+    </div>
+    <ul id="apps"></ul>
+  </main>
+  <footer id="fuss"></footer>
+  <template id="vorlage">
+    <li class="app">
+      <div class="balken"></div>
+      <div class="zeile">
+        <div class="icon"></div>
+        <div class="text">
+          <h2></h2>
+          <p class="beschreibung"></p>
+          <p class="stand" role="status"></p>
+        </div>
+        <button class="haupt"></button>
+      </div>
+      <div class="mehr">
+        <button class="leise trotzdem">Ohne Update starten</button>
+        <button class="leise neues" aria-expanded="false">Was ist neu</button>
+        <button class="leise github">Auf GitHub ansehen</button>
+        <button class="leise entfernen">Deinstallieren</button>
+      </div>
+      <div class="notizen" hidden></div>
+    </li>
+  </template>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,174 @@
+// Steuert den echten Launcher unter Windows und installiert dabei die echten Releases von
+// TimeTaskTweak und TimeSaver. GermanKart wird durch ein kleines Testprogramm ersetzt.
+// Verändert den PC, auf dem er läuft: nur in GitHub Actions ausführen.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const { execFileSync, spawn } = require('child_process');
+const { _electron } = require('playwright-core');
+const { zip } = require('./hilfe');
+const { laeuft, installerEintrag } = require('../src/lib/windows');
+
+const WURZEL = path.join(__dirname, '..');
+const BILDER = path.join(WURZEL, 'test-results');
+const TTT = '{B3F1C2D4-7A55-4E0B-9C1E-5D2A8F6E1A11}';
+const TS = '{6C2E0B7A-3F1D-4A9B-8E52-1D7C9A4F0B21}';
+const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+async function bis(was, pruefung, sekunden = 60) {
+  for (let i = 0; i < sekunden * 2; i++) {
+    if (await pruefung()) return;
+    await pause(500);
+  }
+  throw new Error(`Nicht eingetreten: ${was}`);
+}
+
+function beende(exe) {
+  try { execFileSync('taskkill', ['/IM', exe, '/F', '/T'], { stdio: 'ignore' }); } catch { /* lief nicht */ }
+}
+
+function bildschirm(name) {
+  const ziel = path.join(BILDER, name).replace(/'/g, "''");
+  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $r=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $r.Width,$r.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${ziel}')`]);
+}
+
+// Kleines echtes Windows-Programm, das 60 Sekunden läuft
+function testspiel(ordner) {
+  const cs = path.join(ordner, 'spiel.cs');
+  const exe = path.join(ordner, 'GermanKart.exe');
+  fs.writeFileSync(cs, 'class P{static void Main(){System.Threading.Thread.Sleep(60000);}}');
+  execFileSync('C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe', ['/nologo', '/target:winexe', `/out:${exe}`, cs]);
+  return fs.readFileSync(exe);
+}
+
+test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15 * 60 * 1000 }, async (t) => {
+  fs.mkdirSync(BILDER, { recursive: true });
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher e2e ü '));
+  const exe = testspiel(temp);
+  const spiel = { version: '1.0.0', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/a.txt': '1' }) };
+
+  // Beantwortet GermanKart selbst und reicht alles andere an GitHub weiter
+  const server = http.createServer(async (req, res) => {
+    const basis = `http://127.0.0.1:${server.address().port}`;
+    if (req.url === '/spiel.zip') return res.end(spiel.zip);
+    if (req.url === '/katalog.json') return res.end(fs.readFileSync(path.join(WURZEL, 'katalog.json')));
+    if (req.url.includes('/GermanKart/')) {
+      return res.end(JSON.stringify({ tag_name: `v${spiel.version}`, body: '- Testfassung', assets: [{
+        name: 'GermanKart-win-x64.zip', size: spiel.zip.length, browser_download_url: `${basis}/spiel.zip`,
+        digest: `sha256:${crypto.createHash('sha256').update(spiel.zip).digest('hex')}`,
+      }] }));
+    }
+    const headers = { 'User-Agent': 'e2e' };
+    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    const r = await fetch(`https://api.github.com${req.url}`, { headers });
+    res.statusCode = r.status;
+    res.end(await r.text());
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const basis = `http://127.0.0.1:${server.address().port}`;
+
+  // Ausgangslage: eine ältere Version von TimeTaskTweak ist schon installiert
+  const alt = path.join(temp, 'ttt-alt.exe');
+  const r = await fetch('https://github.com/CreatorWBaby/TimeTaskTweak/releases/download/v6.8.3/TimeTaskTweak_Installer.exe');
+  fs.writeFileSync(alt, Buffer.from(await r.arrayBuffer()));
+  execFileSync(alt, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LANG=german']);
+
+  const app = await _electron.launch({
+    executablePath: require('electron'), args: [WURZEL],
+    env: { ...process.env, WBABY_TEST_DATEN: path.join(temp, 'daten'), WBABY_TEST_API: basis, WBABY_TEST_KATALOG: `${basis}/katalog.json` },
+  });
+  const w = await app.firstWindow();
+  const zeile = (id) => w.locator(`[data-id=${id}]`);
+  const knopf = (id) => zeile(id).locator('button.haupt');
+  const stand = (id) => zeile(id).locator('.stand');
+  const warteStand = (id, text, s = 120) => bis(`${id}: ${text}`, async () => (await stand(id).textContent()).includes(text), s)
+    .catch(async (e) => { throw new Error(`${e.message}, angezeigt wird: ${await stand(id).textContent()}`); });
+
+  try {
+    await t.test('zeigt den Stand aller Apps', async () => {
+      await warteStand('timetasktweak', 'installiert ist 6.8.3');
+      await warteStand('timesaver', 'MB');
+      await warteStand('germankart', 'Version 1.0.0');
+      await w.screenshot({ path: path.join(BILDER, '1-start.png') });
+    });
+
+    await t.test('aktualisiert TimeTaskTweak still', async () => {
+      await knopf('timetasktweak').click();
+      await warteStand('timetasktweak', 'aktuell', 240);
+      assert.notEqual((await installerEintrag(TTT)).version, '6.8.3');
+    });
+
+    await t.test('startet TimeTaskTweak', async () => {
+      await knopf('timetasktweak').click();
+      await bis('TimeTaskTweak läuft', () => laeuft('TimeTaskTweak.exe'), 20);
+      await pause(6000);
+      assert.ok(await laeuft('TimeTaskTweak.exe'), 'Programm läuft nach 6 Sekunden noch');
+      bildschirm('2-timetasktweak.png');
+      beende('TimeTaskTweak.exe');
+    });
+
+    await t.test('installiert TimeSaver mit sichtbarem Installer', async () => {
+      await knopf('timesaver').click();
+      await bis('Installer offen', () => laeuft('TimeSaver_Installer.tmp'), 180);
+      await pause(3000);
+      bildschirm('3-installer.png');
+      // Sprache bestätigen, Haftungshinweis annehmen (Alt+A), installieren, fertigstellen
+      const tasten = ['{ENTER}', '%a', '{ENTER}', '', '', '{ENTER}'];
+      execFileSync('powershell', ['-NoProfile', '-Command', `$s=New-Object -ComObject WScript.Shell; foreach($k in @(${tasten.map((k) => `'${k}'`).join(',')})){ $p=Get-Process | ? { $_.ProcessName -like 'TimeSaver_Installer*' -and $_.MainWindowHandle -ne 0 } | select -First 1; if($p){[void]$s.AppActivate($p.Id)}; Start-Sleep -Milliseconds 700; if($k){$s.SendKeys($k)}; Start-Sleep -Seconds 3 }`]);
+      bildschirm('4-installer-ende.png');
+      await warteStand('timesaver', 'aktuell', 60);
+      assert.ok(await installerEintrag(TS));
+      beende('TimeSaver.exe');
+    });
+
+    await t.test('installiert, startet und aktualisiert GermanKart aus der ZIP', async () => {
+      await knopf('germankart').click();
+      await warteStand('germankart', 'Version 1.0.0, aktuell');
+      await knopf('germankart').click();
+      await bis('Spiel läuft', () => laeuft('GermanKart.exe'), 20);
+      spiel.version = '1.1.0';
+      spiel.zip = zip({ 'GermanKart.exe': exe });
+      await w.locator('#pruefen').click();
+      await warteStand('germankart', 'Version 1.1.0 ist da');
+      await knopf('germankart').click();
+      await warteStand('germankart', 'Beende GermanKart zuerst');
+      beende('GermanKart.exe');
+      await pause(1000);
+      await knopf('germankart').click();
+      await warteStand('germankart', 'Version 1.1.0, aktuell');
+      await w.screenshot({ path: path.join(BILDER, '5-ende.png') });
+    });
+  } catch (e) {
+    bildschirm('fehler.png');
+    throw e;
+  } finally {
+    ['GermanKart.exe', 'TimeSaver.exe', 'TimeTaskTweak.exe', 'TimeSaver_Installer.exe'].forEach(beende);
+    await app.close();
+    server.close();
+  }
+});
+
+// Prüft das fertige Installationsprogramm so, wie es ausgeliefert wird.
+test('Installer des Launchers', { skip: process.platform !== 'win32' || !process.env.LAUNCHER_INSTALLER, timeout: 5 * 60 * 1000 }, async () => {
+  const setup = path.resolve(process.env.LAUNCHER_INSTALLER);
+  const name = 'W-BABY Launcher.exe';
+  execFileSync(setup, ['/S']);
+  const exe = path.join(process.env.LOCALAPPDATA, 'Programs', 'wbaby-launcher', name);
+  await bis('Launcher installiert', () => fs.existsSync(exe), 60);
+  spawn(exe, { detached: true, stdio: 'ignore' }).unref();
+  await bis('Launcher läuft', () => laeuft(name), 20);
+  await pause(8000);
+  bildschirm('6-installierter-launcher.png');
+  // So ruft der Launcher sein eigenes Update auf: beenden, still installieren, neu starten
+  beende(name);
+  spawn(setup, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+  await pause(3000);
+  await bis('Launcher startet nach dem Update neu', () => laeuft(name), 90);
+  await pause(5000);
+  bildschirm('7-nach-update.png');
+  beende(name);
+});
