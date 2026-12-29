@@ -2,7 +2,7 @@
 
 ## v1.4.0
 
-- G-Kart Rivals heißt jetzt SpazzerX
+- G-Kart Rivals heißt jetzt SpazzerX und hat das neue SPX-Symbol
 - Sobald SpazzerX erschienen ist, ersetzt es das alte Spiel, auch wenn seine Versionsnummer kleiner ist. Deine Achievements bleiben erhalten
 
 ## v1.3.0
