@@ -114,41 +114,60 @@ class GitHub {
     return alt ? this.auswahl(alt.release, datei) : undefined;
   }
 
+  // datei: ein Name oder mehrere, der erste vorhandene zählt.
   // Ein Release ohne die erwartete Datei zählt als "noch nicht erschienen"
   auswahl(release, datei) {
-    const d = release && release.dateien.find((x) => x.name === datei);
-    return d ? { version: sauber(release.tag), text: release.text, ...d } : null;
+    for (const name of release ? [].concat(datei) : []) {
+      const d = release.dateien.find((x) => x.name === name);
+      if (d) return { version: sauber(release.tag), text: release.text, ...d };
+    }
+    return null;
   }
 }
 
 // Lädt eine Release-Datei und prüft Größe und SHA-256 gegen die Angaben von GitHub.
+// Ein abgebrochener Download geht beim nächsten Mal an derselben Stelle weiter.
 async function ladeDatei({ fetch, datei, ziel, fortschritt, signal }) {
   const soll = /^sha256:([0-9a-f]{64})$/.exec(datei.digest || '');
   if (!soll) throw new Error('Zu dieser Datei fehlt die Prüfsumme. Sie wurde nicht geladen.');
-  const res = await fetch(datei.url, { cache: 'no-store', signal });
-  if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (Fehler ${res.status}).`);
   fs.mkdirSync(path.dirname(ziel), { recursive: true });
-  const hash = crypto.createHash('sha256');
-  const out = await fs.promises.open(ziel, 'w');
+  // Der angefangene Teil trägt die Prüfsumme im Namen, damit er nie zu einer anderen Fassung passt.
+  const angefangen = `${ziel}.${soll[1].slice(0, 16)}.teil`;
+  let hash = crypto.createHash('sha256');
   let geladen = 0;
-  let ok = false;
-  try {
-    for await (const teil of res.body) {
-      signal?.throwIfAborted();
-      geladen += teil.length;
-      if (geladen > datei.groesse) break;
-      hash.update(teil);
-      await out.writeFile(teil);
-      fortschritt?.(geladen / datei.groesse);
-    }
-    if (geladen !== datei.groesse || hash.digest('hex') !== soll[1]) {
-      throw Object.assign(new Error('Der Download ist unvollständig oder beschädigt. Versuch es noch einmal.'), { code: 'PRUEFSUMME' });
-    }
-    ok = true;
-  } finally {
-    await out.close();
-    if (!ok) fs.rmSync(ziel, { force: true });
+  const da = fs.statSync(angefangen, { throwIfNoEntry: false });
+  if (da && da.size <= datei.groesse) {
+    for await (const teil of fs.createReadStream(angefangen)) hash.update(teil);
+    geladen = da.size;
   }
+  if (!geladen || geladen < datei.groesse) {
+    const res = await fetch(datei.url, { cache: 'no-store', signal, ...(geladen && { headers: { Range: `bytes=${geladen}-` } }) });
+    if (!res.ok || !res.body) throw new Error(`Download fehlgeschlagen (Fehler ${res.status}).`);
+    if (geladen && res.status !== 206) {
+      // Der Server schickt doch alles von vorn
+      hash = crypto.createHash('sha256');
+      geladen = 0;
+    }
+    const out = await fs.promises.open(angefangen, geladen ? 'a' : 'w');
+    try {
+      for await (const teil of res.body) {
+        signal?.throwIfAborted();
+        geladen += teil.length;
+        if (geladen > datei.groesse) break;
+        hash.update(teil);
+        await out.writeFile(teil);
+        fortschritt?.(geladen / datei.groesse);
+      }
+    } finally {
+      await out.close();
+    }
+  }
+  if (geladen < datei.groesse) throw new Error('Der Download wurde unterbrochen. Beim nächsten Versuch geht es an derselben Stelle weiter.');
+  if (geladen > datei.groesse || hash.digest('hex') !== soll[1]) {
+    fs.rmSync(angefangen, { force: true });
+    throw Object.assign(new Error('Der Download ist unvollständig oder beschädigt. Versuch es noch einmal.'), { code: 'PRUEFSUMME' });
+  }
+  await fs.promises.rename(angefangen, ziel);
 }
 
 // Wie ladeDatei, nimmt aber eine schon vollständig geladene Datei, statt sie noch einmal zu holen.

@@ -240,8 +240,9 @@ if (!app.requestSingleInstanceLock()) {
       repo: EIGENES_REPO, fetch: holen, windows, github, merker, fensterLage, melde, beenden: () => app.quit(),
     });
     // Im Entwicklungsbetrieb aktualisiert sich der Launcher nicht von selbst.
-    automatik = new Automatik({ verwaltung, selbst, windows, melde, selbstAuto: app.isPackaged || !!TEST.selbst });
+    automatik = new Automatik({ verwaltung, selbst, melde, selbstAuto: app.isPackaged || !!TEST.selbst });
     verwaltung.setzeKatalog(katalog.mitgeliefert(WURZEL));
+    verwaltung.raeumeAuf();
     liesAchievements();
     beobachteAchievements();
 
@@ -259,7 +260,8 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('launcher-aktualisieren', launcherVonHand);
     ipcMain.handle('github', nurId((id) => {
       const a = verwaltung.apps.get(id);
-      if (a) shell.openExternal(`https://github.com/${a.k.repo}`);
+      // Dort, wo die angebotene Fassung liegt
+      if (a) shell.openExternal(`https://github.com/${(a.neu && a.neu.repo) || a.k.repo}`);
     }));
 
     oeffne();

@@ -6,16 +6,23 @@ const ICON_URL = 'https://raw.githubusercontent.com/CreatorWBaby/Launcher/main/a
 
 const DATEINAME = /^[\w][\w .-]*$/;
 
+const programm = (n) => DATEINAME.test(n) && /\.exe$/i.test(n);
+// Nur eigene Repositorys: Der Launcher führt aus, was er dort findet.
+const eigenes = (repo) => /^CreatorWBaby\/[\w.-]+$/.test(repo);
+
 function istGueltig(a) {
   return !!a
     && /^[a-z0-9-]{1,40}$/.test(a.id)
     && typeof a.name === 'string' && a.name.length > 0
     && typeof a.beschreibung === 'string'
     && /^#[0-9a-f]{6}$/i.test(a.farbe)
-    // Nur eigene Repositorys: Der Launcher führt aus, was er dort findet.
-    && /^CreatorWBaby\/[\w.-]+$/.test(a.repo)
+    && eigenes(a.repo)
     && DATEINAME.test(a.datei)
-    && DATEINAME.test(a.exe) && /\.exe$/i.test(a.exe)
+    && programm(a.exe)
+    && (a.prozesse === undefined || (Array.isArray(a.prozesse) && a.prozesse.every(programm)))
+    && (a.umbenannt === undefined || (a.art === 'zip' && !!a.umbenannt && /\.zip$/i.test(a.umbenannt.datei)
+      && DATEINAME.test(a.umbenannt.datei) && programm(a.umbenannt.exe)
+      && (a.umbenannt.repo === undefined || eigenes(a.umbenannt.repo))))
     && (a.icon === undefined || (DATEINAME.test(a.icon) && /\.png$/i.test(a.icon)))
     && (a.spiel === undefined || typeof a.spiel === 'boolean')
     && ((a.art === 'zip' && /\.zip$/i.test(a.datei))

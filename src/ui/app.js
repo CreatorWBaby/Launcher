@@ -2,12 +2,16 @@ const L = window.launcher;
 const $ = (s, w = document) => w.querySelector(s);
 const zeilen = new Map();
 
-const mb = (b) => `${Math.max(1, Math.round(b / 1e6))} MB`;
+const mb = (b) => (b >= 1e9 ? `${(b / 1e9).toLocaleString('de-DE', { maximumFractionDigits: 1 })} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 const prozent = (x) => `${Math.floor(x * 100)} %`;
 
 const ARBEIT = {
   laden: (a) => `Wird geladen: ${prozent(a.arbeit.anteil || 0)} von ${mb(a.neu.groesse)}`,
-  installieren: (a) => (a.installiert ? 'Update wird installiert' : 'Wird installiert. Folge dem Installer, falls sich einer öffnet.'),
+  // Beim Entpacken gibt es einen Fortschritt, bei Installern nicht
+  installieren: (a) => {
+    if (a.arbeit.anteil !== null) return `${a.installiert ? 'Update' : 'Spiel'} wird installiert: ${prozent(a.arbeit.anteil)}`;
+    return a.installiert ? 'Update wird installiert' : 'Wird installiert. Folge dem Installer, falls sich einer öffnet.';
+  },
   starten: () => 'Wird gestartet',
   entfernen: () => 'Wird entfernt',
 };

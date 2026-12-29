@@ -1,5 +1,12 @@
 # Änderungen
 
+## v1.3.0
+
+- GermanKart heißt jetzt G-Kart Rivals. Ein installiertes Spiel und deine Achievements bleiben erhalten
+- Große Downloads gehen nach einem Abbruch an derselben Stelle weiter
+- Vor dem Laden und Entpacken wird geprüft, ob auf dem Laufwerk genug Platz ist
+- Beim Installieren eines Spiels siehst du den Fortschritt
+
 ## v1.2.0
 
 - Der Launcher aktualisiert sich selbst, ohne Klick. Er startet dabei kurz neu
