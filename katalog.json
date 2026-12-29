@@ -3,7 +3,7 @@
   "apps": [
     {
       "id": "germankart",
-      "name": "GermanKart",
+      "name": "G-Kart Rivals",
       "beschreibung": "Kart-Rennen durch alle 16 Bundesländer, allein oder online.",
       "farbe": "#ffb340",
       "icon": "germankart.png",
@@ -11,6 +11,8 @@
       "art": "zip",
       "datei": "GermanKart-win-x64.zip",
       "exe": "GermanKart.exe",
+      "umbenannt": { "repo": "CreatorWBaby/G-Kart-Rivals", "datei": "G-Kart-Rivals-win-x64.zip", "exe": "G-Kart Rivals.exe" },
+      "prozesse": ["GermanKart-Win64-Shipping.exe"],
       "spiel": true
     },
     {

@@ -53,7 +53,9 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
   fs.mkdirSync(BILDER, { recursive: true });
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher e2e ü '));
   const exe = fs.readFileSync(testspiel(temp));
-  const spiel = { version: '1.0.0', icon: 'germankart.png', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/resources/app.asar': 'kein echtes Archiv' }) };
+  const spiel = { repo: 'GermanKart', datei: 'GermanKart-win-x64.zip', version: '1.0.0', icon: 'germankart.png', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/resources/app.asar': 'kein echtes Archiv' }) };
+  // Alte Fassungen liegen in GermanKart, die umbenannten in G-Kart-Rivals
+  const SPIEL = /\/(GermanKart|G-Kart-Rivals)\//;
 
   // Beantwortet GermanKart selbst und reicht alles andere an GitHub weiter
   const apiAnfragen = [];
@@ -66,14 +68,20 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       return res.end(JSON.stringify(k));
     }
     if (req.method === 'HEAD') {
-      const r = req.url.includes('/GermanKart/') ? null : await fetch(`https://github.com${req.url}`, { method: 'HEAD', redirect: 'manual' });
-      res.writeHead(302, { Location: r ? r.headers.get('location') : `${basis}/CreatorWBaby/GermanKart/releases/tag/v${spiel.version}` });
+      if (SPIEL.test(req.url)) {
+        if (req.url.match(SPIEL)[1] !== spiel.repo) { res.statusCode = 404; return res.end(); }
+        res.writeHead(302, { Location: `${basis}/CreatorWBaby/${spiel.repo}/releases/tag/v${spiel.version}` });
+        return res.end();
+      }
+      const r = await fetch(`https://github.com${req.url}`, { method: 'HEAD', redirect: 'manual' });
+      const ziel = r.headers.get('location');
+      res.writeHead(ziel ? 302 : r.status, ziel ? { Location: ziel } : {});
       return res.end();
     }
     apiAnfragen.push(req.url);
-    if (req.url.includes('/GermanKart/')) {
+    if (SPIEL.test(req.url)) {
       return res.end(JSON.stringify({ tag_name: `v${spiel.version}`, body: '- Testfassung', assets: [{
-        name: 'GermanKart-win-x64.zip', size: spiel.zip.length, browser_download_url: `${basis}/spiel.zip`,
+        name: spiel.datei, size: spiel.zip.length, browser_download_url: `${basis}/spiel.zip`,
         digest: `sha256:${crypto.createHash('sha256').update(spiel.zip).digest('hex')}`,
       }] }));
     }
@@ -153,18 +161,35 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       await bis('Knopf wieder frei', () => w.locator('#pruefen').isEnabled(), 30);
       const vorher = apiAnfragen.length;
       await w.locator('#pruefen').click();
-      await warteStand('germankart', 'sobald du GermanKart schließt');
+      await warteStand('germankart', 'sobald du G-Kart Rivals schließt');
       assert.deepEqual(apiAnfragen.slice(vorher).map((u) => u.split('/')[3]), ['GermanKart'], 'nur die neue Version kostet eine API-Anfrage');
       await bis('Knopf gesperrt mit Countdown', async () => /^Wieder suchen in 0:\d\d$/.test(await w.locator('#pruefen').textContent()), 10);
       assert.ok(await w.locator('#pruefen').isDisabled());
       await bis('neues Symbol aus dem Katalog', async () => await icon() !== altesIcon, 10);
       await knopf('germankart').click();
-      await warteStand('germankart', 'Beende GermanKart zuerst');
+      await warteStand('germankart', 'Beende G-Kart Rivals zuerst');
       // Nach dem Schließen kommt das Update von selbst
       beende('GermanKart.exe');
       await warteStand('germankart', 'Version 1.1.0, aktuell', 60);
       assert.equal(fs.readFileSync(path.join(temp, 'daten', 'Apps', 'germankart', 'resources', 'app.asar'), 'utf8'), 'auch keins');
       await w.screenshot({ path: path.join(BILDER, '5-ende.png') });
+    });
+
+    await t.test('wechselt auf G-Kart Rivals aus dem neuen Repository', async () => {
+      assert.equal(await zeile('germankart').locator('h2').textContent(), 'G-Kart Rivals');
+      Object.assign(spiel, { repo: 'G-Kart-Rivals', datei: 'G-Kart-Rivals-win-x64.zip', version: '2.0.0', zip: zip({
+        'G-Kart Rivals.exe': exe, 'GermanKart/Binaries/Win64/GermanKart-Win64-Shipping.exe': exe,
+      }) });
+      await bis('Knopf wieder frei', () => w.locator('#pruefen').isEnabled(), 30);
+      await w.locator('#pruefen').click();
+      await warteStand('germankart', 'Version 2.0.0, aktuell', 60);
+      const ordner = path.join(temp, 'daten', 'Apps', 'germankart');
+      assert.ok(fs.existsSync(path.join(ordner, 'G-Kart Rivals.exe')));
+      assert.ok(!fs.existsSync(path.join(ordner, 'GermanKart.exe')), 'die alte Fassung ist weg');
+      await knopf('germankart').click();
+      await bis('G-Kart Rivals läuft', () => laeuft('G-Kart Rivals.exe'), 20);
+      await w.screenshot({ path: path.join(BILDER, '13-umbenannt.png') });
+      beende('G-Kart Rivals.exe');
     });
 
     await t.test('zeigt Achievements, sobald eine App sie schreibt', async () => {
@@ -189,14 +214,14 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
     bildschirm('fehler.png');
     throw e;
   } finally {
-    ['GermanKart.exe', 'TimeSaver.exe', 'TimeTaskTweak.exe', 'TimeSaver_Installer.exe'].forEach(beende);
+    ['GermanKart.exe', 'G-Kart Rivals.exe', 'TimeSaver.exe', 'TimeTaskTweak.exe', 'TimeSaver_Installer.exe'].forEach(beende);
     await app.close();
     server.close();
   }
 });
 
 // Das echte Spiel: installieren, starten, Achievements ansehen, entfernen. Ohne Testdaten, mit den echten Ordnern.
-test('Das echte GermanKart', { skip: process.platform !== 'win32', timeout: 10 * 60 * 1000 }, async () => {
+test('Das echte Spiel', { skip: process.platform !== 'win32', timeout: 25 * 60 * 1000 }, async () => {
   // Nur die API läuft über einen Vermittler, damit sie auf den geteilten Testrechnern nicht am Limit scheitert
   const server = http.createServer(async (req, res) => {
     const headers = { 'User-Agent': 'e2e' };
@@ -210,6 +235,17 @@ test('Das echte GermanKart', { skip: process.platform !== 'win32', timeout: 10 *
   const datei = path.join(process.env.APPDATA, 'W-BABY', 'Achievements', 'germankart.json');
   fs.rmSync(datei, { force: true });
 
+  // Ein halber Download liegt schon da: Der Launcher muss beim echten GitHub an der Stelle weiterladen
+  const k = JSON.parse(fs.readFileSync(path.join(WURZEL, 'katalog.json'), 'utf8')).apps.find((a) => a.id === 'germankart');
+  const releaseVon = async (repo) => (await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: GITHUB })).json();
+  const asset = (r, name) => (r.assets || []).find((a) => a.name === name);
+  const zipDatei = asset(await releaseVon(k.umbenannt.repo), k.umbenannt.datei) || asset(await releaseVon(k.repo), k.datei);
+  const halb = path.join(process.env.LOCALAPPDATA, 'W-BABY Launcher', 'update', 'germankart');
+  fs.mkdirSync(halb, { recursive: true });
+  const anfang = await fetch(zipDatei.browser_download_url, { headers: { Range: 'bytes=0-4194303' } });
+  assert.equal(anfang.status, 206);
+  fs.writeFileSync(path.join(halb, `${zipDatei.name}.${zipDatei.digest.slice(7, 23)}.teil`), Buffer.from(await anfang.arrayBuffer()));
+
   const app = await _electron.launch({
     executablePath: require('electron'), args: [WURZEL],
     env: { ...process.env, WBABY_TEST_API: `http://127.0.0.1:${server.address().port}` },
@@ -218,12 +254,21 @@ test('Das echte GermanKart', { skip: process.platform !== 'win32', timeout: 10 *
   const zeile = w.locator('[data-id=germankart]');
   const stand = () => zeile.locator('.stand').textContent();
   try {
-    await bis('GermanKart angeboten', async () => (await zeile.locator('button.haupt').textContent()) === 'Installieren', 60);
+    await bis('Spiel angeboten', async () => (await zeile.locator('button.haupt').textContent()) === 'Installieren', 60);
     await zeile.locator('button.haupt').click();
-    await bis('GermanKart installiert', async () => {
+    await bis('Spiel installiert', async () => {
       if (await zeile.locator('.stand.fehler').count()) throw new Error(await stand());
       return (await stand()).includes('aktuell');
-    }, 240);
+    }, 900);
+
+    // Die Unreal-Fassung braucht eine Grafikkarte, die die Testrechner nicht haben
+    if (!fs.existsSync(path.join(spiel, 'resources', 'app.asar'))) {
+      assert.ok(fs.existsSync(path.join(spiel, k.umbenannt.exe)), 'Startprogramm ist da');
+      await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
+      await zeile.locator('.entfernen').click();
+      await bis('Spiel entfernt', () => !fs.existsSync(spiel), 120);
+      return;
+    }
 
     await zeile.locator('button.haupt').click();
     await bis('Spiel läuft', () => laeuft('GermanKart.exe'), 30);
@@ -296,7 +341,7 @@ test('Der Launcher aktualisiert sich selbst', { skip: process.platform !== 'win3
   try {
     spawn(testspiel(temp), { detached: true, stdio: 'ignore' }).unref();
     l = await starte();
-    await banner(l.w, 'sobald du GermanKart schließt');
+    await banner(l.w, 'sobald du G-Kart Rivals schließt');
     await pause(3000);
     assert.deepEqual(aufrufe(), [], 'während eines Spiels wird nicht installiert');
     await l.w.screenshot({ path: path.join(BILDER, '12-wartet.png') });

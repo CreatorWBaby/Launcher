@@ -2,11 +2,23 @@ const fs = require('fs');
 const dateien = require('./dateien');
 const path = require('path');
 const { holeDatei } = require('./github');
-const { installiereZip, zipEintrag } = require('./zip');
+const { installiereZip, zipEintrag, pruefePlatz } = require('./zip');
 const { vergleiche } = require('./version');
 
 // Nach einem gescheiterten automatischen Versuch ist eine Weile Ruhe, damit nichts ständig neu lädt.
 const PAUSE_MS = 10 * 60 * 1000;
+
+// Bei umbenannten Apps gelten die neuen Namen zuerst und die alten für ältere Fassungen weiter.
+const exenVon = (k) => (k.umbenannt ? [k.umbenannt.exe, k.exe] : [k.exe]);
+
+// Wo nach dem neuesten Release gesucht wird, in dieser Reihenfolge. Die neuen Fassungen können in einem
+// eigenen Repository liegen. Solange dort nichts ist, gilt das alte.
+function quellen(k) {
+  const u = k.umbenannt;
+  if (!u) return [{ repo: k.repo, datei: k.datei }];
+  if (!u.repo || u.repo === k.repo) return [{ repo: k.repo, datei: [u.datei, k.datei] }];
+  return [{ repo: u.repo, datei: u.datei }, { repo: k.repo, datei: k.datei }];
+}
 
 // Hält den Zustand aller Apps und führt Installieren, Starten und Entfernen aus.
 class Verwaltung {
@@ -27,11 +39,26 @@ class Verwaltung {
 
   async pruefeInstalliert(a) {
     if (a.k.art === 'zip') {
-      a.installiert = zipEintrag(this.ziel(a.k), a.k.exe);
+      a.installiert = zipEintrag(this.ziel(a.k), exenVon(a.k));
       return;
     }
     const e = await this.windows.installerEintrag(a.k.appId);
     a.installiert = e && fs.existsSync(path.join(e.ordner, a.k.exe)) ? e : null;
+  }
+
+  // Ob die App läuft, unter welchem ihrer Programmnamen auch immer
+  async laeuft(k) {
+    for (const exe of [...exenVon(k), ...(k.prozesse || [])]) {
+      if (await this.windows.laeuft(exe)) return true;
+    }
+    return false;
+  }
+
+  // Reste eines Entpackens, bei dem der Launcher geschlossen wurde. Das können mehrere GB sein.
+  async raeumeAuf() {
+    for (const { k } of this.apps.values()) {
+      if (k.art === 'zip') await dateien.promises.rm(`${this.ziel(k)}.neu`, { recursive: true, force: true }).catch(() => {});
+    }
   }
 
   async pruefeAlleInstalliert() {
@@ -44,16 +71,25 @@ class Verwaltung {
   async pruefeNeues({ nurUnbekannte = false } = {}) {
     let fehler = null;
     await Promise.all([...this.apps.values()].map(async (a) => {
-      let neu = this.github.gemerkt(a.k.repo, a.k.datei);
-      if (!nurUnbekannte || neu === undefined) {
-        try {
-          neu = await this.github.neuestes(a.k.repo, a.k.datei);
-        } catch (e) {
-          fehler = e;
+      let neu = null;
+      let geprueft = true;
+      for (const { repo, datei } of quellen(a.k)) {
+        let release = this.github.gemerkt(repo, datei);
+        if (!nurUnbekannte || release === undefined) {
+          try {
+            release = await this.github.neuestes(repo, datei);
+          } catch (e) {
+            fehler = e;
+          }
+        }
+        if (release === undefined) geprueft = false;
+        if (release) {
+          neu = { ...release, repo };
+          break;
         }
       }
-      a.neu = neu || null;
-      a.geprueft = neu !== undefined;
+      a.neu = neu;
+      a.geprueft = geprueft || !!neu;
     }));
     this.melde();
     return fehler;
@@ -123,7 +159,7 @@ class Verwaltung {
       const { k, neu } = a;
       if (!neu) throw new Error(`${k.name} ist noch nicht erschienen.`);
       const istUpdate = !!a.installiert;
-      if (istUpdate && await this.windows.laeuft(k.exe)) {
+      if (istUpdate && await this.laeuft(k)) {
         if (auto) return;
         const weiter = k.art === 'installer' && await this.frage({
           text: `${k.name} läuft gerade`,
@@ -134,28 +170,37 @@ class Verwaltung {
         if (!weiter) return;
       }
       const ordner = path.join(this.updateOrdner, k.id);
-      const datei = path.join(ordner, k.datei);
+      const datei = path.join(ordner, neu.name || k.datei);
+      let geladen = false;
       let aufheben = false;
       try {
+        fs.mkdirSync(ordner, { recursive: true });
+        if (!fs.existsSync(datei)) await pruefePlatz(ordner, neu.groesse);
         await holeDatei({
           fetch: this.fetch, datei: neu, ziel: datei, signal: a.arbeit.abbruch.signal,
           fortschritt: (x) => this.schritt(a, 'laden', x),
         }).catch(async (e) => {
           if (e.code === 'PRUEFSUMME') {
             // Vielleicht wurde die Datei im Release ausgetauscht: Angaben für den nächsten Versuch neu holen
-            this.github.vergiss(k.repo);
-            a.neu = await this.github.neuestes(k.repo, k.datei).catch(() => neu);
+            const repo = neu.repo || k.repo;
+            this.github.vergiss(repo);
+            const frisch = await this.github.neuestes(repo, neu.name || k.datei).catch(() => null);
+            a.neu = frisch ? { ...frisch, repo } : neu;
           }
           throw e;
         });
+        geladen = true;
         if (auto) {
           // Während des Downloads gestartet: Die Datei bleibt liegen, bis die App wieder zu ist.
-          if (await this.windows.laeuft(k.exe)) { aufheben = true; return; }
+          if (await this.laeuft(k)) { aufheben = true; return; }
           this.merker.setzeApp(k.id, neu.version);
         }
         this.schritt(a, 'installieren', null);
         if (k.art === 'zip') {
-          await installiereZip({ zip: datei, ziel: this.ziel(k), exe: k.exe, version: neu.version });
+          await installiereZip({
+            zip: datei, ziel: this.ziel(k), exe: exenVon(k), version: neu.version,
+            fortschritt: (x) => this.schritt(a, 'installieren', x),
+          });
         } else {
           // Beim ersten Mal zeigt der Installer Sprache und Haftungsausschluss. Updates laufen still,
           // von Hand mit denselben Schaltern wie die eingebaute Update-Funktion von TimeTaskTweak,
@@ -168,7 +213,10 @@ class Verwaltung {
         }
       } catch (e) {
         // Scheitert es nur, weil die App gerade gestartet wurde, zählt der Versuch nicht.
-        if (auto && await this.windows.laeuft(k.exe)) this.merker.setzeApp(k.id, null);
+        if (auto && await this.laeuft(k)) this.merker.setzeApp(k.id, null);
+        // Ein halber Download bleibt zum Fortsetzen liegen, außer er wurde mit "Abbrechen" verworfen.
+        // Nach einem gesperrten Zugriff muss die fertige Datei nicht noch einmal geladen werden.
+        aufheben = geladen ? ['EPERM', 'EBUSY', 'EACCES'].includes(e.code) : !a.arbeit.verwerfen;
         if (auto && !a.arbeit.abbruch.signal.aborted) a.pause = this.jetzt() + PAUSE_MS;
         throw e;
       } finally {
@@ -182,6 +230,7 @@ class Verwaltung {
     if (!a || !a.arbeit || a.arbeit.art !== 'laden') return;
     // Ein abgebrochenes automatisches Update fängt in diesem Lauf nicht wieder von selbst an.
     if (a.arbeit.auto) a.uebersprungen = a.neu.version;
+    a.arbeit.verwerfen = true;
     a.arbeit.abbruch.abort();
   }
 
@@ -199,7 +248,7 @@ class Verwaltung {
     return this.arbeite(id, 'starten', async (a) => {
       await this.pruefeInstalliert(a);
       if (!a.installiert) throw new Error(`${a.k.name} ist nicht mehr installiert.`);
-      await this.windows.starte(path.join(a.installiert.ordner, a.k.exe));
+      await this.windows.starte(path.join(a.installiert.ordner, a.installiert.exe || a.k.exe));
     });
   }
 
@@ -211,13 +260,15 @@ class Verwaltung {
         await this.windows.warteAuf(a.installiert.deinstaller);
         return;
       }
-      if (await this.windows.laeuft(a.k.exe)) throw new Error(`Beende ${a.k.name} zuerst.`);
+      if (await this.laeuft(a.k)) throw new Error(`Beende ${a.k.name} zuerst.`);
       const ja = await this.frage({
         text: `${a.k.name} entfernen?`,
         detail: 'Das Programm wird gelöscht. Du kannst es jederzeit wieder installieren.',
         ja: 'Entfernen',
       });
-      if (ja) await dateien.promises.rm(this.ziel(a.k), { recursive: true, force: true });
+      if (!ja) return;
+      await dateien.promises.rm(this.ziel(a.k), { recursive: true, force: true });
+      await fs.promises.rm(path.join(this.updateOrdner, a.k.id), { recursive: true, force: true }).catch(() => {});
     });
   }
 }

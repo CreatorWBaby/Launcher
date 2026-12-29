@@ -1,8 +1,8 @@
 // Aktualisiert ohne Klick: erst den Launcher selbst, dann die installierten Apps, eine nach der anderen.
 // Solange ein Spiel läuft, passiert nichts. Eine laufende App ist erst nach dem Schließen dran.
 class Automatik {
-  constructor({ verwaltung, selbst, selbstAuto, windows, melde, warteMs = 10000 }) {
-    Object.assign(this, { verwaltung, selbst, selbstAuto, windows, melde, warteMs });
+  constructor({ verwaltung, selbst, selbstAuto, melde, warteMs = 10000 }) {
+    Object.assign(this, { verwaltung, selbst, selbstAuto, melde, warteMs });
     this.laeuft = null;
     this.nochmal = false;
     this.uhr = null;
@@ -31,7 +31,7 @@ class Automatik {
 
   async laufendesSpiel() {
     for (const a of this.verwaltung.apps.values()) {
-      if (a.k.spiel && await this.windows.laeuft(a.k.exe)) return a.k.name;
+      if (a.k.spiel && await this.verwaltung.laeuft(a.k)) return a.k.name;
     }
     return null;
   }
@@ -73,7 +73,7 @@ class Automatik {
     let wartet = false;
     for (const { k } of this.verwaltung.autoKandidaten()) {
       const a = this.verwaltung.apps.get(k.id);
-      const stoert = await this.windows.laeuft(k.exe) ? k.name : await this.laufendesSpiel();
+      const stoert = await this.verwaltung.laeuft(k) ? k.name : await this.laufendesSpiel();
       if (stoert) {
         a.wartet = stoert;
         wartet = true;
@@ -81,7 +81,7 @@ class Automatik {
       }
       await this.verwaltung.installiere(k.id, { auto: true });
       // Während des Downloads gestartet: wartet, bis die App wieder zu ist
-      if (this.verwaltung.autoKandidaten().includes(a) && await this.windows.laeuft(k.exe)) {
+      if (this.verwaltung.autoKandidaten().includes(a) && await this.verwaltung.laeuft(k)) {
         a.wartet = k.name;
         wartet = true;
       }

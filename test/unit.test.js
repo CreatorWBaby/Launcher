@@ -10,7 +10,7 @@ const { GitHub, ladeDatei, holeDatei } = require('../src/lib/github');
 const { Merker } = require('../src/lib/merker');
 const { SelbstUpdate } = require('../src/lib/selbstupdate');
 const { Automatik } = require('../src/lib/automatik');
-const { installiereZip, zipEintrag } = require('../src/lib/zip');
+const { installiereZip, zipEintrag, pruefePlatz } = require('../src/lib/zip');
 const { leseWerte } = require('../src/lib/windows');
 const { Sperre, ABSTAND_MS } = require('../src/lib/sperre');
 const achievements = require('../src/lib/achievements');
@@ -147,11 +147,60 @@ test('Download prüft Prüfsumme und Größe und räumt bei Fehlern auf', async 
   const datei = { url: 'u', groesse: 5, digest };
   await ladeDatei({ fetch, datei, ziel });
   assert.equal(fs.readFileSync(ziel, 'utf8'), 'hallo');
-  for (const schlecht of [{ ...datei, groesse: 4 }, { ...datei, groesse: 9 }, { ...datei, digest: `sha256:${'0'.repeat(64)}` }]) {
-    await assert.rejects(ladeDatei({ fetch, datei: schlecht, ziel }), /beschädigt/);
+  fs.rmSync(ziel);
+  for (const [schlecht, warum] of [[{ groesse: 4 }, /beschädigt/], [{ groesse: 9 }, /unterbrochen/], [{ digest: `sha256:${'0'.repeat(64)}` }, /beschädigt/]]) {
+    await assert.rejects(ladeDatei({ fetch, datei: { ...datei, ...schlecht }, ziel }), warum);
     assert.ok(!fs.existsSync(ziel));
   }
   await assert.rejects(ladeDatei({ fetch, datei: { ...datei, digest: undefined }, ziel }), /Prüfsumme/);
+});
+
+test('Abgebrochener Download geht an derselben Stelle weiter', async () => {
+  const inhalt = 'ein großes Spiel';
+  const datei = { url: 'u', groesse: Buffer.byteLength(inhalt), digest: `sha256:${crypto.createHash('sha256').update(inhalt).digest('hex')}` };
+  for (const kannFortsetzen of [true, false]) {
+    const ziel = path.join(temp(), 'x.zip');
+    const bereiche = [];
+    const fetch = async (_url, opt) => {
+      const bereich = opt.headers && opt.headers.Range;
+      bereiche.push(bereich);
+      if (bereiche.length === 1) {
+        // Verbindung reißt nach den ersten Bytes ab
+        return antwort(new ReadableStream({ start(c) { c.enqueue(Buffer.from(inhalt).subarray(0, 7)); }, pull(c) { c.error(new Error('net::ERR_CONNECTION_RESET')); } }));
+      }
+      const ab = kannFortsetzen ? Number(/\d+/.exec(bereich)[0]) : 0;
+      return antwort(Buffer.from(inhalt).subarray(ab), { status: kannFortsetzen ? 206 : 200 });
+    };
+    await assert.rejects(ladeDatei({ fetch, datei, ziel }), /RESET/);
+    assert.ok(!fs.existsSync(ziel));
+    await ladeDatei({ fetch, datei, ziel });
+    assert.deepEqual(bereiche, [undefined, 'bytes=7-']);
+    assert.equal(fs.readFileSync(ziel, 'utf8'), inhalt);
+    assert.deepEqual(fs.readdirSync(path.dirname(ziel)), ['x.zip']);
+  }
+});
+
+test('Halber Download bleibt nach einem Abbruch der Verbindung liegen, nach "Abbrechen" nicht', async () => {
+  for (const vonHand of [false, true]) {
+    const { v, t } = verwaltung();
+    await v.pruefeAlleInstalliert();
+    await v.pruefeNeues();
+    v.fetch = async () => antwort(new ReadableStream({
+      start(c) { c.enqueue(Buffer.from('inst')); },
+      pull(c) {
+        if (vonHand) v.brichAb('a');
+        c.error(new Error('net::ERR_CONNECTION_RESET'));
+      },
+    }));
+    await v.installiere('a');
+    const ordner = path.join(t, 'update', 'a');
+    assert.equal(fs.existsSync(ordner) && fs.readdirSync(ordner).some((n) => n.endsWith('.teil')), !vonHand);
+  }
+});
+
+test('Zu wenig Platz wird vorher gemeldet', async () => {
+  await assert.rejects(pruefePlatz(temp(), 1e18), /nicht genug Platz/);
+  await pruefePlatz(temp(), 1);
 });
 
 test('ZIP installieren, aktualisieren und bei defekter ZIP alte Version behalten', async () => {
@@ -305,7 +354,7 @@ function pc() {
       version, ordner: path.join(t, 'update', 'launcher'), datei: 'L.exe', fetch, windows, github, repo: 'r', merker: m,
       fensterLage: () => 'minimiert', beenden: () => { p.beendet++; }, melde: () => {}, ansageMs: 0,
     });
-    const automatik = new Automatik({ verwaltung: v, selbst, selbstAuto: true, windows, melde: () => {}, warteMs: 60000 });
+    const automatik = new Automatik({ verwaltung: v, selbst, selbstAuto: true, melde: () => {}, warteMs: 60000 });
     await v.pruefeAlleInstalliert();
     await v.pruefeNeues();
     selbst.gefunden(neu && { ...release(), version: neu });
@@ -498,4 +547,68 @@ test('Liste neu laden während einer Installation lässt die Zeile nicht hängen
   fertig();
   await arbeit;
   assert.equal(l.zeile('a').arbeit, null);
+});
+
+// Das Spiel vor und nach der Umbenennung: erst aus dem alten Repository, ab 2.0 aus dem eigenen
+function umbenanntesSpiel() {
+  const t = temp();
+  const p = { laufen: new Set(), starts: [], releases: {}, dateien: {} };
+  p.veroeffentliche = (repo, version, name, inhalt) => {
+    const daten = zip(inhalt);
+    p.dateien[name] = daten;
+    p.releases[repo] = { version, text: '', name, groesse: daten.length, url: name, digest: `sha256:${crypto.createHash('sha256').update(daten).digest('hex')}` };
+  };
+  const passt = (repo, datei) => (p.releases[repo] && [].concat(datei).includes(p.releases[repo].name) ? p.releases[repo] : null);
+  p.spiel = katalog.mitgeliefert(WURZEL).find((a) => a.id === 'germankart');
+  p.v = new Verwaltung({
+    github: { gemerkt: () => undefined, neuestes: async (repo, datei) => passt(repo, datei), vergiss: () => {} },
+    windows: { laeuft: async (exe) => p.laufen.has(exe), starte: async (exe) => p.starts.push(path.basename(exe)) },
+    fetch: async (url) => antwort(p.dateien[url]),
+    merker: new Merker({ datei: path.join(t, 'm.json') }), appsOrdner: path.join(t, 'apps'), updateOrdner: path.join(t, 'update'),
+    melde: () => {}, frage: async () => true,
+  });
+  p.v.setzeKatalog([p.spiel]);
+  p.suche = async () => { await p.v.pruefeAlleInstalliert(); await p.v.pruefeNeues(); return p.v.zustand()[0]; };
+  return p;
+}
+
+test('Umbenennung: G-Kart Rivals ersetzt das installierte GermanKart, ältere Fassungen bleiben installierbar', async () => {
+  const p = umbenanntesSpiel();
+  assert.equal(p.spiel.name, 'G-Kart Rivals');
+  p.veroeffentliche('CreatorWBaby/GermanKart', '1.11.0', 'GermanKart-win-x64.zip', { 'GermanKart.exe': '1', 'alt.txt': 'x' });
+  assert.equal((await p.suche()).neu.version, '1.11.0', 'im neuen Repository ist noch nichts');
+  await p.v.installiere('germankart');
+  await p.v.starte('germankart');
+
+  p.veroeffentliche('CreatorWBaby/G-Kart-Rivals', '2.0.0', 'G-Kart-Rivals-win-x64.zip', { 'G-Kart Rivals.exe': '2', 'GermanKart/Binaries/Win64/GermanKart-Win64-Shipping.exe': 's' });
+  assert.equal((await p.suche()).update, true);
+  p.laufen.add('GermanKart.exe');
+  await p.v.installiere('germankart', { auto: true });
+  assert.equal((await p.suche()).installiert, '1.11.0', 'das laufende alte Spiel bleibt');
+  p.laufen.clear();
+  await p.v.installiere('germankart', { auto: true });
+  assert.equal((await p.suche()).installiert, '2.0.0');
+  assert.ok(!fs.existsSync(path.join(p.v.ziel(p.spiel), 'alt.txt')));
+  await p.v.starte('germankart');
+  assert.deepEqual(p.starts, ['GermanKart.exe', 'G-Kart Rivals.exe']);
+
+  // Unreal läuft unter einem eigenen Prozessnamen
+  p.laufen.add('GermanKart-Win64-Shipping.exe');
+  assert.ok(await p.v.laeuft(p.spiel));
+  await p.v.entferne('germankart');
+  assert.match(p.v.zustand()[0].fehler, /Beende G-Kart Rivals/);
+
+  // Später wird das alte Repository privat: Für den Launcher ändert sich nichts
+  delete p.releases['CreatorWBaby/GermanKart'];
+  assert.equal((await p.suche()).neu.version, '2.0.0');
+});
+
+test('Umbenennung: der Katalog lässt auch für die neuen Namen nur eigene Repositorys zu', () => {
+  const spiel = katalog.mitgeliefert(WURZEL).find((a) => a.id === 'germankart');
+  const pruefe = (aenderung) => katalog.pruefe({ format: 1, apps: [{ ...spiel, ...aenderung }] }).length;
+  assert.equal(pruefe({}), 1);
+  for (const umbenannt of [{ ...spiel.umbenannt, repo: 'fremd/G-Kart-Rivals' }, { ...spiel.umbenannt, exe: '..\\x.exe' }, { ...spiel.umbenannt, datei: undefined }, null]) {
+    assert.equal(pruefe({ umbenannt }), 0);
+  }
+  assert.equal(pruefe({ prozesse: ['a b.exe', '..\\x.exe'] }), 0);
 });
