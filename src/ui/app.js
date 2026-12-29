@@ -30,6 +30,7 @@ function stand(a) {
   if (a.arbeit && a.arbeit.auto && a.arbeit.art === 'laden') return `Update ${a.neu.version} wird geladen: ${prozent(a.arbeit.anteil || 0)} von ${mb(a.neu.groesse)}`;
   if (a.arbeit) return ARBEIT[a.arbeit.art](a);
   if (a.update && a.wartet) return `Version ${a.neu.version} ist da. Das Update startet, sobald du ${a.wartet} schließt.`;
+  if (a.ersatz) return `Neu: Version ${a.neu.version}. Sie ersetzt deine alte Version ${a.installiert}.`;
   if (a.update) return `Version ${a.neu.version} ist da, installiert ist ${a.installiert}`;
   if (a.installiert) return `Version ${a.installiert}${a.geprueft && a.neu ? ', aktuell' : ''}`;
   if (a.neu) return `Version ${a.neu.version}, ${mb(a.neu.groesse)}`;

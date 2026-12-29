@@ -20,6 +20,19 @@ function quellen(k) {
   return [{ repo: u.repo, datei: u.datei }, { repo: k.repo, datei: k.datei }];
 }
 
+// Ob "neu" die installierte Fassung ablöst: null, 'update' oder 'ersatz'. Liegt die umbenannte App in einem
+// eigenen Repository, beginnt dort eine neue Zählung. Sie ersetzt das alte Programm auch mit kleinerer
+// Versionsnummer, und zurück auf das alte geht es nie.
+function abloesung({ k, installiert, neu }) {
+  if (!installiert || !neu) return null;
+  const u = k.umbenannt;
+  if (u && u.repo && u.repo !== k.repo && u.exe !== k.exe) {
+    const hatNeues = installiert.exe === u.exe;
+    if (hatNeues !== (neu.repo === u.repo)) return hatNeues ? null : 'ersatz';
+  }
+  return vergleiche(neu.version, installiert.version) > 0 ? 'update' : null;
+}
+
 // Hält den Zustand aller Apps und führt Installieren, Starten und Entfernen aus.
 class Verwaltung {
   constructor({ github, windows, fetch, appsOrdner, updateOrdner, merker, melde, frage, jetzt = Date.now }) {
@@ -104,7 +117,8 @@ class Verwaltung {
       icon: a.k.icon || null,
       installiert: a.installiert && a.installiert.version,
       neu: a.neu && { version: a.neu.version, text: a.neu.text, groesse: a.neu.groesse },
-      update: !!(a.installiert && a.neu && vergleiche(a.neu.version, a.installiert.version) > 0),
+      update: !!abloesung(a),
+      ersatz: abloesung(a) === 'ersatz',
       geprueft: a.geprueft,
       arbeit: a.arbeit && { art: a.arbeit.art, anteil: a.arbeit.anteil, auto: a.arbeit.auto },
       fehler: a.fehler,
@@ -136,8 +150,7 @@ class Verwaltung {
 
   // Installierte Apps, deren Update ohne Klick laufen darf. Jede Version nur einmal, damit nichts im Kreis läuft.
   autoKandidaten() {
-    return [...this.apps.values()].filter((a) => a.installiert && a.neu && !a.arbeit
-      && vergleiche(a.neu.version, a.installiert.version) > 0
+    return [...this.apps.values()].filter((a) => !a.arbeit && abloesung(a)
       && !a.installiert.fuerAlle
       && a.uebersprungen !== a.neu.version
       && !(a.pause > this.jetzt())
@@ -198,7 +211,8 @@ class Verwaltung {
         this.schritt(a, 'installieren', null);
         if (k.art === 'zip') {
           await installiereZip({
-            zip: datei, ziel: this.ziel(k), exe: exenVon(k), version: neu.version,
+            // Aus dem neuen Repository muss auch das neue Programm kommen
+            zip: datei, ziel: this.ziel(k), exe: neu.repo !== k.repo ? k.umbenannt.exe : exenVon(k), version: neu.version,
             fortschritt: (x) => this.schritt(a, 'installieren', x),
           });
         } else {
