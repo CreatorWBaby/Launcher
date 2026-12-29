@@ -572,15 +572,15 @@ function umbenanntesSpiel() {
   return p;
 }
 
-test('Umbenennung: SpazzerX World ersetzt das installierte GermanKart, ältere Fassungen bleiben installierbar', async () => {
+test('Umbenennung: SpazzerX ersetzt das installierte GermanKart, ältere Fassungen bleiben installierbar', async () => {
   const p = umbenanntesSpiel();
-  assert.equal(p.spiel.name, 'SpazzerX World');
+  assert.equal(p.spiel.name, 'SpazzerX');
   p.veroeffentliche('CreatorWBaby/GermanKart', '1.11.0', 'GermanKart-win-x64.zip', { 'GermanKart.exe': '1', 'alt.txt': 'x' });
   assert.equal((await p.suche()).neu.version, '1.11.0', 'im neuen Repository ist noch nichts');
   await p.v.installiere('germankart');
   await p.v.starte('germankart');
 
-  p.veroeffentliche('CreatorWBaby/SpazzerX-World', '2.0.0', 'SpazzerX-World-win-x64.zip', { 'SpazzerX World.exe': '2', 'GermanKart/Binaries/Win64/GermanKart-Win64-Shipping.exe': 's' });
+  p.veroeffentliche('CreatorWBaby/SpazzerX', '2.0.0', 'SpazzerX-win-x64.zip', { 'SpazzerX.exe': '2', 'GermanKart/Binaries/Win64/GermanKart-Win64-Shipping.exe': 's' });
   assert.equal((await p.suche()).update, true);
   p.laufen.add('GermanKart.exe');
   await p.v.installiere('germankart', { auto: true });
@@ -590,13 +590,13 @@ test('Umbenennung: SpazzerX World ersetzt das installierte GermanKart, ältere F
   assert.equal((await p.suche()).installiert, '2.0.0');
   assert.ok(!fs.existsSync(path.join(p.v.ziel(p.spiel), 'alt.txt')));
   await p.v.starte('germankart');
-  assert.deepEqual(p.starts, ['GermanKart.exe', 'SpazzerX World.exe']);
+  assert.deepEqual(p.starts, ['GermanKart.exe', 'SpazzerX.exe']);
 
   // Unreal läuft unter einem eigenen Prozessnamen
   p.laufen.add('GermanKart-Win64-Shipping.exe');
   assert.ok(await p.v.laeuft(p.spiel));
   await p.v.entferne('germankart');
-  assert.match(p.v.zustand()[0].fehler, /Beende SpazzerX World/);
+  assert.match(p.v.zustand()[0].fehler, /Beende SpazzerX/);
 
   // Später wird das alte Repository privat: Für den Launcher ändert sich nichts
   delete p.releases['CreatorWBaby/GermanKart'];
@@ -607,7 +607,7 @@ test('Umbenennung: der Katalog lässt auch für die neuen Namen nur eigene Repos
   const spiel = katalog.mitgeliefert(WURZEL).find((a) => a.id === 'germankart');
   const pruefe = (aenderung) => katalog.pruefe({ format: 1, apps: [{ ...spiel, ...aenderung }] }).length;
   assert.equal(pruefe({}), 1);
-  for (const umbenannt of [{ ...spiel.umbenannt, repo: 'fremd/SpazzerX-World' }, { ...spiel.umbenannt, exe: '..\\x.exe' }, { ...spiel.umbenannt, datei: undefined }, null]) {
+  for (const umbenannt of [{ ...spiel.umbenannt, repo: 'fremd/SpazzerX' }, { ...spiel.umbenannt, exe: '..\\x.exe' }, { ...spiel.umbenannt, datei: undefined }, null]) {
     assert.equal(pruefe({ umbenannt }), 0);
   }
   assert.equal(pruefe({ prozesse: ['a b.exe', '..\\x.exe'] }), 0);

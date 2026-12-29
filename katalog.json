@@ -3,7 +3,7 @@
   "apps": [
     {
       "id": "germankart",
-      "name": "SpazzerX World",
+      "name": "SpazzerX",
       "beschreibung": "Kart-Rennen durch alle 16 Bundesländer, allein oder online.",
       "farbe": "#ffb340",
       "icon": "germankart.png",
@@ -11,7 +11,7 @@
       "art": "zip",
       "datei": "GermanKart-win-x64.zip",
       "exe": "GermanKart.exe",
-      "umbenannt": { "repo": "CreatorWBaby/SpazzerX-World", "datei": "SpazzerX-World-win-x64.zip", "exe": "SpazzerX World.exe" },
+      "umbenannt": { "repo": "CreatorWBaby/SpazzerX", "datei": "SpazzerX-win-x64.zip", "exe": "SpazzerX.exe" },
       "prozesse": ["GermanKart-Win64-Shipping.exe"],
       "spiel": true
     },
