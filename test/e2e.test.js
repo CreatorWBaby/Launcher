@@ -54,8 +54,8 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher e2e ü '));
   const exe = fs.readFileSync(testspiel(temp));
   const spiel = { repo: 'GermanKart', datei: 'GermanKart-win-x64.zip', version: '1.0.0', icon: 'germankart.png', zip: zip({ 'GermanKart/GermanKart.exe': exe, 'GermanKart/resources/app.asar': 'kein echtes Archiv' }) };
-  // Alte Fassungen liegen in GermanKart, die umbenannten in G-Kart-Rivals
-  const SPIEL = /\/(GermanKart|G-Kart-Rivals)\//;
+  // Alte Fassungen liegen in GermanKart, die umbenannten in SpazzerX
+  const SPIEL = /\/(GermanKart|SpazzerX)\//;
 
   // Beantwortet GermanKart selbst und reicht alles andere an GitHub weiter
   const apiAnfragen = [];
@@ -161,13 +161,13 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       await bis('Knopf wieder frei', () => w.locator('#pruefen').isEnabled(), 30);
       const vorher = apiAnfragen.length;
       await w.locator('#pruefen').click();
-      await warteStand('germankart', 'sobald du G-Kart Rivals schließt');
+      await warteStand('germankart', 'sobald du SpazzerX schließt');
       assert.deepEqual(apiAnfragen.slice(vorher).map((u) => u.split('/')[3]), ['GermanKart'], 'nur die neue Version kostet eine API-Anfrage');
       await bis('Knopf gesperrt mit Countdown', async () => /^Wieder suchen in 0:\d\d$/.test(await w.locator('#pruefen').textContent()), 10);
       assert.ok(await w.locator('#pruefen').isDisabled());
       await bis('neues Symbol aus dem Katalog', async () => await icon() !== altesIcon, 10);
       await knopf('germankart').click();
-      await warteStand('germankart', 'Beende G-Kart Rivals zuerst');
+      await warteStand('germankart', 'Beende SpazzerX zuerst');
       // Nach dem Schließen kommt das Update von selbst
       beende('GermanKart.exe');
       await warteStand('germankart', 'Version 1.1.0, aktuell', 60);
@@ -175,21 +175,21 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
       await w.screenshot({ path: path.join(BILDER, '5-ende.png') });
     });
 
-    await t.test('wechselt auf G-Kart Rivals aus dem neuen Repository', async () => {
-      assert.equal(await zeile('germankart').locator('h2').textContent(), 'G-Kart Rivals');
-      Object.assign(spiel, { repo: 'G-Kart-Rivals', datei: 'G-Kart-Rivals-win-x64.zip', version: '2.0.0', zip: zip({
-        'G-Kart Rivals.exe': exe, 'GermanKart/Binaries/Win64/GermanKart-Win64-Shipping.exe': exe,
+    await t.test('wechselt auf SpazzerX aus dem neuen Repository', async () => {
+      assert.equal(await zeile('germankart').locator('h2').textContent(), 'SpazzerX');
+      Object.assign(spiel, { repo: 'SpazzerX', datei: 'SpazzerX-win-x64.zip', version: '2.0.0', zip: zip({
+        'SpazzerX.exe': exe, 'GermanKart/Binaries/Win64/GermanKart-Win64-Shipping.exe': exe,
       }) });
       await bis('Knopf wieder frei', () => w.locator('#pruefen').isEnabled(), 30);
       await w.locator('#pruefen').click();
       await warteStand('germankart', 'Version 2.0.0, aktuell', 60);
       const ordner = path.join(temp, 'daten', 'Apps', 'germankart');
-      assert.ok(fs.existsSync(path.join(ordner, 'G-Kart Rivals.exe')));
+      assert.ok(fs.existsSync(path.join(ordner, 'SpazzerX.exe')));
       assert.ok(!fs.existsSync(path.join(ordner, 'GermanKart.exe')), 'die alte Fassung ist weg');
       await knopf('germankart').click();
-      await bis('G-Kart Rivals läuft', () => laeuft('G-Kart Rivals.exe'), 20);
+      await bis('SpazzerX läuft', () => laeuft('SpazzerX.exe'), 20);
       await w.screenshot({ path: path.join(BILDER, '13-umbenannt.png') });
-      beende('G-Kart Rivals.exe');
+      beende('SpazzerX.exe');
     });
 
     await t.test('zeigt Achievements, sobald eine App sie schreibt', async () => {
@@ -214,7 +214,7 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
     bildschirm('fehler.png');
     throw e;
   } finally {
-    ['GermanKart.exe', 'G-Kart Rivals.exe', 'TimeSaver.exe', 'TimeTaskTweak.exe', 'TimeSaver_Installer.exe'].forEach(beende);
+    ['GermanKart.exe', 'SpazzerX.exe', 'TimeSaver.exe', 'TimeTaskTweak.exe', 'TimeSaver_Installer.exe'].forEach(beende);
     await app.close();
     server.close();
   }
@@ -341,7 +341,7 @@ test('Der Launcher aktualisiert sich selbst', { skip: process.platform !== 'win3
   try {
     spawn(testspiel(temp), { detached: true, stdio: 'ignore' }).unref();
     l = await starte();
-    await banner(l.w, 'sobald du G-Kart Rivals schließt');
+    await banner(l.w, 'sobald du SpazzerX schließt');
     await pause(3000);
     assert.deepEqual(aufrufe(), [], 'während eines Spiels wird nicht installiert');
     await l.w.screenshot({ path: path.join(BILDER, '12-wartet.png') });
