@@ -33,7 +33,7 @@ In `katalog.json` auf `main` einen Eintrag ergänzen. Alle Launcher zeigen die A
 | `exe` | Programm, das gestartet wird |
 | `appId` | nur bei `installer`: `AppId` aus der `installer.iss`, mit geschweiften Klammern |
 | `spiel` | `true` bei Spielen: solange eins läuft, aktualisiert der Launcher nichts |
-| `umbenannt` | nur bei `zip`, nach einer Umbenennung: neue `datei` und `exe`, auf Wunsch ein neues `repo` nur für die Downloads. Die oberen Angaben gelten, solange dort noch nichts erschienen ist |
+| `umbenannt` | nur bei `zip`, nach einer Umbenennung: neue `datei` und `exe`, auf Wunsch ein neues `repo` nur für die Downloads. Die oberen Angaben gelten, solange dort noch nichts erschienen ist. Mit eigenem `repo` beginnt dort eine neue Zählung: Die erste Version ersetzt das alte Programm, auch wenn ihre Nummer kleiner ist |
 | `prozesse` | weitere Programmnamen, unter denen die App läuft (z. B. die `Shipping.exe` eines Unreal-Spiels) |
 
 Die Versionsnummer kommt aus dem Tag des neuesten Releases (`v1.2.3`). Entwürfe und Vorabversionen zeigt der Launcher nicht an. Jeder Download wird mit der Prüfsumme von GitHub verglichen.

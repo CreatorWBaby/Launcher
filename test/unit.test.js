@@ -549,7 +549,7 @@ test('Liste neu laden während einer Installation lässt die Zeile nicht hängen
   assert.equal(l.zeile('a').arbeit, null);
 });
 
-// Das Spiel vor und nach der Umbenennung: erst aus dem alten Repository, ab 2.0 aus dem eigenen
+// Das Spiel vor und nach der Umbenennung: erst aus dem alten Repository, dann aus dem eigenen mit neuer Zählung
 function umbenanntesSpiel() {
   const t = temp();
   const p = { laufen: new Set(), starts: [], releases: {}, dateien: {} };
@@ -580,14 +580,16 @@ test('Umbenennung: SpazzerX ersetzt das installierte GermanKart, ältere Fassung
   await p.v.installiere('germankart');
   await p.v.starte('germankart');
 
-  p.veroeffentliche('CreatorWBaby/SpazzerX', '2.0.0', 'SpazzerX-win-x64.zip', { 'SpazzerX.exe': '2', 'GermanKart/Binaries/Win64/GermanKart-Win64-Shipping.exe': 's' });
-  assert.equal((await p.suche()).update, true);
+  p.veroeffentliche('CreatorWBaby/SpazzerX', '0.4.0', 'SpazzerX-win-x64.zip', { 'SpazzerX.exe': '2', 'GermanKart/Binaries/Win64/GermanKart-Win64-Shipping.exe': 's' });
+  const vorher = await p.suche();
+  assert.deepEqual([vorher.update, vorher.ersatz], [true, true], 'trotz kleinerer Nummer');
   p.laufen.add('GermanKart.exe');
   await p.v.installiere('germankart', { auto: true });
   assert.equal((await p.suche()).installiert, '1.11.0', 'das laufende alte Spiel bleibt');
   p.laufen.clear();
   await p.v.installiere('germankart', { auto: true });
-  assert.equal((await p.suche()).installiert, '2.0.0');
+  const nachher = await p.suche();
+  assert.deepEqual([nachher.installiert, nachher.update], ['0.4.0', false]);
   assert.ok(!fs.existsSync(path.join(p.v.ziel(p.spiel), 'alt.txt')));
   await p.v.starte('germankart');
   assert.deepEqual(p.starts, ['GermanKart.exe', 'SpazzerX.exe']);
@@ -598,9 +600,36 @@ test('Umbenennung: SpazzerX ersetzt das installierte GermanKart, ältere Fassung
   await p.v.entferne('germankart');
   assert.match(p.v.zustand()[0].fehler, /Beende SpazzerX/);
 
+  // Ist das neue Repository einmal leer, kommt das alte Spiel trotz größerer Nummer nicht zurück
+  p.laufen.clear();
+  const erschienen = p.releases['CreatorWBaby/SpazzerX'];
+  delete p.releases['CreatorWBaby/SpazzerX'];
+  const ohne = await p.suche();
+  assert.deepEqual([ohne.neu.version, ohne.update], ['1.11.0', false]);
+  assert.deepEqual(p.v.autoKandidaten(), []);
+  p.releases['CreatorWBaby/SpazzerX'] = erschienen;
+
   // Später wird das alte Repository privat: Für den Launcher ändert sich nichts
   delete p.releases['CreatorWBaby/GermanKart'];
-  assert.equal((await p.suche()).neu.version, '2.0.0');
+  assert.equal((await p.suche()).neu.version, '0.4.0');
+
+  // Danach zählt wieder nur die Nummer
+  p.veroeffentliche('CreatorWBaby/SpazzerX', '1.0.0', 'SpazzerX-win-x64.zip', { 'SpazzerX.exe': '3' });
+  const eins = await p.suche();
+  assert.deepEqual([eins.update, eins.ersatz], [true, false]);
+});
+
+test('Umbenennung: ein Paket ohne das neue Programm ersetzt das alte Spiel nicht', async () => {
+  const p = umbenanntesSpiel();
+  p.veroeffentliche('CreatorWBaby/GermanKart', '1.11.0', 'GermanKart-win-x64.zip', { 'GermanKart.exe': '1' });
+  await p.suche();
+  await p.v.installiere('germankart');
+  p.veroeffentliche('CreatorWBaby/SpazzerX', '0.4.0', 'SpazzerX-win-x64.zip', { 'GermanKart.exe': 'falsch verpackt' });
+  await p.suche();
+  await p.v.installiere('germankart');
+  const z = await p.suche();
+  assert.equal(z.installiert, '1.11.0');
+  assert.equal(z.fehler, 'In der ZIP fehlt SpazzerX.exe.');
 });
 
 test('Umbenennung: der Katalog lässt auch für die neuen Namen nur eigene Repositorys zu', () => {

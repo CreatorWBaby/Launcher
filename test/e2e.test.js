@@ -177,12 +177,13 @@ test('Launcher unter Windows', { skip: process.platform !== 'win32', timeout: 15
 
     await t.test('wechselt auf SpazzerX aus dem neuen Repository', async () => {
       assert.equal(await zeile('germankart').locator('h2').textContent(), 'SpazzerX');
-      Object.assign(spiel, { repo: 'SpazzerX', datei: 'SpazzerX-win-x64.zip', version: '2.0.0', zip: zip({
+      // Die neue Zählung beginnt unten: 0.4.0 ersetzt trotzdem die installierte 1.1.0
+      Object.assign(spiel, { repo: 'SpazzerX', datei: 'SpazzerX-win-x64.zip', version: '0.4.0', zip: zip({
         'SpazzerX.exe': exe, 'GermanKart/Binaries/Win64/GermanKart-Win64-Shipping.exe': exe,
       }) });
       await bis('Knopf wieder frei', () => w.locator('#pruefen').isEnabled(), 30);
       await w.locator('#pruefen').click();
-      await warteStand('germankart', 'Version 2.0.0, aktuell', 60);
+      await warteStand('germankart', 'Version 0.4.0, aktuell', 60);
       const ordner = path.join(temp, 'daten', 'Apps', 'germankart');
       assert.ok(fs.existsSync(path.join(ordner, 'SpazzerX.exe')));
       assert.ok(!fs.existsSync(path.join(ordner, 'GermanKart.exe')), 'die alte Fassung ist weg');
