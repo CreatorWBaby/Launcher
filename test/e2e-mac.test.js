@@ -139,7 +139,7 @@ test('Die gebaute Mac-App aktualisiert sich selbst', { skip: process.platform !=
   const ziel = '/Applications/W-BABY Launcher.app';
   const daten = path.join(os.homedir(), 'Library', 'Application Support', 'W-BABY Launcher');
   const neu = require('../package.json').version;
-  const zip = fs.readFileSync(path.join(WURZEL, 'dist', 'W-BABY-Launcher-mac-arm64.zip'));
+  const zip = fs.readFileSync(path.resolve(process.env.LAUNCHER_ZIP));
   const version = () => {
     try {
       return execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(ziel, 'Contents', 'Info.plist')], { stdio: 'pipe' }).toString().trim();
@@ -158,7 +158,7 @@ test('Die gebaute Mac-App aktualisiert sich selbst', { skip: process.platform !=
   fs.mkdirSync(daten, { recursive: true });
   for (const f of ['suche.json', 'automatik.json']) fs.rmSync(path.join(daten, f), { force: true });
   fs.writeFileSync(path.join(daten, 'releases.json'), JSON.stringify({ 'CreatorWBaby/Launcher': { zeit: Date.now(), release: {
-    tag, text: '', dateien: [{ name: 'W-BABY-Launcher-mac-arm64.zip', groesse: zip.length, digest: summe(zip), url: `http://127.0.0.1:${server.address().port}/neu.zip` }],
+    tag, text: '', dateien: [{ name: `W-BABY-Launcher-mac-${process.arch}.zip`, groesse: zip.length, digest: summe(zip), url: `http://127.0.0.1:${server.address().port}/neu.zip` }],
   } } }));
 
   try {

@@ -49,8 +49,10 @@ jobs:
           path: dist/W-BABY-Launcher_Installer.exe
           if-no-files-found: error
 
+  # GitHubs Macs mit Apple-Chip sind oft ausgebucht, deshalb läuft dieser Job auf einem Intel-Mac.
+  # Ausgeliefert wird die Fassung für Apple-Chips, durchgespielt dieselbe Fassung für Intel.
   mac:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 40
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -64,13 +66,17 @@ jobs:
       - run: npx install-electron
       - run: npm test
       - run: npm run build:mac
-      - name: Ältere Fassung bauen, um das Selbst-Update zu prüfen
-        run: npm run build:mac -- -c.extraMetadata.version=0.0.1 -c.directories.output=dist-alt
-      - run: bash build/packe-mac.sh
+      - name: Fassung zum Durchspielen und eine ältere bauen
+        run: |
+          npx electron-builder --mac --x64 --publish never
+          npx electron-builder --mac --x64 --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-alt
+      - run: bash build/packe-mac.sh arm64
+      - run: bash build/packe-mac.sh x64
       - name: Auf dem Mac durchspielen
         run: npm run e2e:mac
         env:
-          LAUNCHER_ALT: dist-alt/mac-arm64/W-BABY Launcher.app
+          LAUNCHER_ZIP: dist/W-BABY-Launcher-mac-x64.zip
+          LAUNCHER_ALT: dist-alt/mac/W-BABY Launcher.app
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -16,7 +16,7 @@ const WURZEL = path.join(__dirname, '..');
 const EIGENES_REPO = 'CreatorWBaby/Launcher';
 const AUF_MAC = process.platform === 'darwin';
 const system = AUF_MAC ? mac : windows;
-const EIGENE_DATEI = AUF_MAC ? 'W-BABY-Launcher-mac-arm64.zip' : 'W-BABY-Launcher_Installer.exe';
+const EIGENE_DATEI = AUF_MAC ? `W-BABY-Launcher-mac-${process.arch}.zip` : 'W-BABY-Launcher_Installer.exe';
 const MINUTE = 60 * 1000;
 const NACHSEHEN_ALLE_MS = 30 * MINUTE;
 
