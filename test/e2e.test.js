@@ -38,6 +38,19 @@ function bildschirm(name) {
   execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $r=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $r.Width,$r.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${ziel}')`]);
 }
 
+const powershell = (befehl) => execFileSync('powershell', ['-NoProfile', '-Command', befehl], { encoding: 'utf8' }).trim();
+
+// Die laufenden Spielprozesse mit ihrem Fenstertitel, damit auch eine Fehlermeldung zu sehen ist
+const spielFenster = () => powershell("Get-Process SpazzerX,GermanKart* -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName + ' [' + $_.MainWindowTitle + ']' }")
+  .replace(/\r?\n/g, ', ') || 'kein Spielprozess';
+
+// Warum das Spiel nicht mehr läuft, steht im Absturzbericht von Unreal oder im Ereignisprotokoll von Windows
+const absturzBericht = () => powershell(`$s = "$env:LOCALAPPDATA\\GermanKart\\Saved"
+  Get-ChildItem -Recurse "$s\\Crashes" -Filter CrashContext.runtime-xml -ErrorAction SilentlyContinue | ForEach-Object { Select-String -Path $_.FullName -Pattern '<(ErrorMessage|CrashType)>' -Context 0,3 | Out-String -Width 300 }
+  Get-ChildItem "$s\\Logs" -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { $_.Name; Get-Content $_.FullName -Tail 40 }
+  Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-3); Level = 1, 2 } -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { $_.ProviderName + ': ' + $_.Message }
+  'Grafik: ' + ((Get-CimInstance Win32_VideoController).Name -join ', ')`);
+
 // Kleines echtes Windows-Programm mit dem angegebenen Rumpf
 function programm(ordner, name, rumpf) {
   const cs = path.join(ordner, `${name}.cs`);
@@ -289,9 +302,12 @@ test('Das echte Spiel', { skip: process.platform !== 'win32', timeout: 25 * 60 *
       const prozess = k.prozesse[0];
       await zeile.locator('button.haupt').click();
       await bis('Spiel läuft', () => laeuft(prozess), 90);
-      await pause(20000);
-      console.log(`Nach 20 Sekunden läuft ${prozess}: ${await laeuft(prozess)}`);
+      for (let s = 3; s <= 30 && await laeuft(prozess); s += 3) {
+        await pause(3000);
+        console.log(`Nach ${s} s: ${spielFenster()}`);
+      }
       bildschirm('9-spazzerx.png');
+      if (!await laeuft(prozess)) console.log(absturzBericht());
       beende(prozess);
       await pause(3000);
 
