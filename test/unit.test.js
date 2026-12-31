@@ -747,3 +747,20 @@ test('GitHub: fehlt die Datei im neuesten Release, gilt das jüngste, das sie ha
   g.vergiss('r');
   assert.equal(g.gemerkt('r', 'mac.zip'), undefined);
 });
+
+test('Mac: Umlaute im Pfad zählen auch zerlegt', { skip: process.platform === 'win32' }, async () => {
+  const basis = temp();
+  const app = (form) => path.join(basis, `Spiel für alle`.normalize(form), 'X.app');
+  const programm = path.join(app('NFD'), 'Contents', 'MacOS', 'X');
+  fs.mkdirSync(path.dirname(programm), { recursive: true });
+  fs.mkdirSync(path.join(app('NFC'), 'Contents'), { recursive: true });
+  fs.copyFileSync('/bin/sleep', programm);
+  fs.chmodSync(programm, 0o755);
+  const p = require('child_process').spawn(programm, ['30']);
+  await new Promise((ok) => p.on('spawn', ok));
+  try {
+    assert.equal(await mac.laeuft('X', app('NFC')), true);
+  } finally {
+    p.kill();
+  }
+});

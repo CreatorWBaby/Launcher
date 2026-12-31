@@ -105,7 +105,10 @@ test('Launcher auf dem Mac', { skip: process.platform !== 'darwin', timeout: 8 *
     await t.test('startet das Spiel und erkennt, dass es läuft', async () => {
       assert.equal(await laeuft(null, spielApp), false);
       await zeile().locator('button.haupt').click();
-      await bis('Spiel läuft', () => laeuft(null, spielApp), 20);
+      await bis('Spiel läuft', () => laeuft(null, spielApp), 20).catch(async (e) => {
+        const prozesse = execFileSync('/bin/ps', ['-axww', '-o', 'command=']).toString().split('\n').filter((z) => z.includes('SpazzerX'));
+        throw new Error(`${e.message}; angezeigt wird: ${await zeile().locator('.stand').textContent()}; Prozesse: ${JSON.stringify(prozesse)}; gesucht: ${spielApp}`);
+      });
     });
 
     await t.test('wartet mit dem Update, bis das Spiel zu ist', async () => {

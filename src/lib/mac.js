@@ -6,9 +6,9 @@ const path = require('path');
 const fs = require('./dateien');
 const { pruefePlatz, entpackteGroesse } = require('./zip');
 
-function lauf(exe, args) {
+function lauf(exe, args, env = process.env) {
   return new Promise((ok, nein) => {
-    execFile(exe, args, { encoding: 'utf8', maxBuffer: 16e6 }, (fehler, aus, meldung) => (fehler ? nein(new Error(String(meldung || fehler.message).trim())) : ok(aus)));
+    execFile(exe, args, { encoding: 'utf8', maxBuffer: 16e6, env }, (fehler, aus, meldung) => (fehler ? nein(new Error(String(meldung || fehler.message).trim())) : ok(aus)));
   });
 }
 
@@ -16,9 +16,10 @@ function lauf(exe, args) {
 async function laeuft(_name, app) {
   const echt = await fs.promises.realpath(app).catch(() => null);
   if (!echt) return false;
-  const aus = await lauf('/bin/ps', ['-axww', '-o', 'command=']).catch(() => '');
-  const anfaenge = [app, echt].map((a) => `${a}/Contents/MacOS/`);
-  return aus.split('\n').some((zeile) => anfaenge.some((a) => zeile.startsWith(a)));
+  // Ohne UTF-8 schreibt ps Umlaute als Codes, und macOS startet Programme mit zerlegten Umlauten
+  const aus = await lauf('/bin/ps', ['-axww', '-o', 'command='], { ...process.env, LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' }).catch(() => '');
+  const anfaenge = [app, echt].map((a) => `${a}/Contents/MacOS/`.normalize('NFC'));
+  return aus.normalize('NFC').split('\n').some((zeile) => anfaenge.some((a) => zeile.startsWith(a)));
 }
 
 const starte = (app) => lauf('/usr/bin/open', [app]);
