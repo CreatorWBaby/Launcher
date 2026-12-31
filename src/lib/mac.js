@@ -47,7 +47,7 @@ async function installiereSelbst(zip, { exe = process.execPath, pid = process.pi
   const app = eigeneApp(exe);
   const darfSchreiben = await fs.promises.access(path.dirname(app), fs.constants.W_OK).then(() => true, () => false);
   // Direkt aus dem Download geöffnet, startet macOS ein Programm aus einem schreibgeschützten Zwischenort
-  if (!app.endsWith('.app') || app.includes('/AppTranslocation/') || !darfSchreiben) {
+  if (!app.endsWith('.app') || app.split(path.sep).includes('AppTranslocation') || !darfSchreiben) {
     throw new Error('Zieh den Launcher zuerst in den Ordner „Programme“, dann kann er sich selbst aktualisieren.');
   }
   await raeumeAuf(app);
