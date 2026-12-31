@@ -8,6 +8,13 @@ const WEB = 'https://github.com';
 const STUNDE = 60 * 60 * 1000;
 const DATEI_FEHLT_MS = 10 * 60 * 1000;
 
+const kurz = (d) => ({
+  tag: d.tag_name,
+  text: String(d.body || '').slice(0, 20000),
+  dateien: (d.assets || []).map((a) => ({ name: a.name, groesse: a.size, digest: a.digest, url: a.browser_download_url })),
+});
+const aelterSchluessel = (repo, datei) => `${repo} ${[].concat(datei).join(' ')}`;
+
 // art: 'netz' (keine Verbindung), 'limit' (zu viele Abfragen, bis = Ende der Sperre), 'stoerung'
 class GitHubFehler extends Error {
   constructor(art, text, bis = null) {
@@ -21,8 +28,9 @@ class GitHubFehler extends Error {
 // Antworten zählen mit. Deshalb verrät die Weiterleitung von github.com/…/releases/latest, welche Version
 // die neueste ist. Die API wird nur gefragt, wenn es dazu noch keine gemerkten Angaben gibt.
 class GitHub {
-  constructor({ fetch, umleitung, cacheDatei, api = API, web = WEB, jetzt = Date.now }) {
-    Object.assign(this, { fetch, umleitung, cacheDatei, api, web, jetzt });
+  // aeltere: Fehlt die Datei im neuesten Release, gilt das jüngste, das sie hat
+  constructor({ fetch, umleitung, cacheDatei, api = API, web = WEB, jetzt = Date.now, aeltere = false }) {
+    Object.assign(this, { fetch, umleitung, cacheDatei, api, web, jetzt, aeltere });
     try {
       this.cache = JSON.parse(fs.readFileSync(cacheDatei, 'utf8'));
     } catch {
@@ -32,6 +40,12 @@ class GitHub {
 
   // Liefert das neueste Release, null wenn es noch keins gibt. Wirft GitHubFehler.
   async neuestes(repo, datei) {
+    const neueste = await this.ausNeuestem(repo, datei);
+    if (neueste || !this.aeltere) return neueste;
+    return this.ausAelterem(repo, datei);
+  }
+
+  async ausNeuestem(repo, datei) {
     const tag = await this.neuesterTag(repo);
     if (tag === null) return this.merke(repo, null, datei);
     const alt = this.cache[repo];
@@ -58,11 +72,32 @@ class GitHub {
     throw this.fehlerZu(antwort.status);
   }
 
+  // Mac- und Windows-Fassung hängen am selben Release, werden aber nicht immer gleichzeitig fertig.
+  // Die Liste wird nur geholt, wenn sich das neueste Release geändert hat.
+  async ausAelterem(repo, datei) {
+    const kopf = this.cache[repo] && this.cache[repo].release;
+    if (!kopf) return null;
+    const schluessel = aelterSchluessel(repo, datei);
+    let alt = this.cache[schluessel];
+    if (!alt || alt.kopf !== kopf.tag) {
+      const liste = await this.frage(`/repos/${repo}/releases?per_page=15`);
+      const release = (liste || []).filter((d) => !d.draft && !d.prerelease).map(kurz).find((r) => this.auswahl(r, datei));
+      alt = this.cache[schluessel] = { kopf: kopf.tag, release: release || null };
+      this.sichere();
+    }
+    return this.auswahl(alt.release, datei);
+  }
+
   async frageApi(repo) {
+    const d = await this.frage(`/repos/${repo}/releases/latest`);
+    return d && kurz(d);
+  }
+
+  async frage(pfad) {
     if (this.cache.gesperrtBis > this.jetzt()) throw this.fehlerZu(429, this.cache.gesperrtBis);
     let res;
     try {
-      res = await this.fetch(`${this.api}/repos/${repo}/releases/latest`, {
+      res = await this.fetch(`${this.api}${pfad}`, {
         headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'W-BABY-Launcher' },
         cache: 'no-store',
         signal: AbortSignal.timeout(15000),
@@ -78,12 +113,7 @@ class GitHub {
       throw this.fehlerZu(429, this.cache.gesperrtBis);
     }
     if (!res.ok) throw this.fehlerZu(res.status);
-    const d = await res.json();
-    return {
-      tag: d.tag_name,
-      text: String(d.body || '').slice(0, 20000),
-      dateien: (d.assets || []).map((a) => ({ name: a.name, groesse: a.size, digest: a.digest, url: a.browser_download_url })),
-    };
+    return res.json();
   }
 
   fehlerZu(status, bis = null) {
@@ -99,7 +129,7 @@ class GitHub {
 
   // Nach einem beschädigten Download: Angaben beim nächsten Mal neu holen
   vergiss(repo) {
-    delete this.cache[repo];
+    for (const k of Object.keys(this.cache)) if (k === repo || k.startsWith(`${repo} `)) delete this.cache[k];
     this.sichere();
   }
 
@@ -111,7 +141,9 @@ class GitHub {
   // Zuletzt bekannter Stand ohne Netz: undefined, wenn diese App noch nie abgefragt wurde
   gemerkt(repo, datei) {
     const alt = this.cache[repo];
-    return alt ? this.auswahl(alt.release, datei) : undefined;
+    if (!alt) return undefined;
+    const aelter = this.aeltere && this.cache[aelterSchluessel(repo, datei)];
+    return this.auswahl(alt.release, datei) || (aelter ? this.auswahl(aelter.release, datei) : null);
   }
 
   // datei: ein Name oder mehrere, der erste vorhandene zählt.

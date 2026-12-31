@@ -47,7 +47,7 @@ In `katalog.json` auf `main` einen Eintrag ergänzen. Alle Launcher zeigen die A
 
 Eine ZIP für den Mac wird mit `ditto -c -k --keepParent Name.app Name-mac-arm64.zip` gepackt, die App darin ist mindestens ad hoc signiert, und die ZIP hängt an einem normalen Release.
 
-Die Versionsnummer kommt aus dem Tag des neuesten Releases (`v1.2.3`). Entwürfe und Vorabversionen zeigt der Launcher nicht an. Jeder Download wird mit der Prüfsumme von GitHub verglichen.
+Die Versionsnummer kommt aus dem Tag des neuesten Releases (`v1.2.3`). Fehlt dort die Datei für Windows oder den Mac, gilt das jüngste Release, das sie hat. Entwürfe und Vorabversionen zeigt der Launcher nicht an. Jeder Download wird mit der Prüfsumme von GitHub verglichen.
 
 ## Achievements liefern
 

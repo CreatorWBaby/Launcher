@@ -714,3 +714,36 @@ test('Selbst-Update: auf dem Mac tauscht der Launcher sich selbst aus', async ()
   assert.deepEqual(aufrufe, ['L-mac.zip']);
   assert.equal(beendet, 1);
 });
+
+test('GitHub: fehlt die Datei im neuesten Release, gilt das jüngste, das sie hat', async () => {
+  const asset = (name) => ({ name, size: 3, digest: 'sha256:x', browser_download_url: 'u' });
+  const releases = [
+    { tag_name: 'v3', assets: [asset('win.zip')] },
+    { tag_name: 'v2b', prerelease: true, assets: [asset('mac.zip')] },
+    { tag_name: 'v2', assets: [asset('win.zip'), asset('mac.zip')] },
+    { tag_name: 'v1', assets: [asset('mac.zip')] },
+  ];
+  const anfragen = [];
+  const cacheDatei = path.join(temp(), 'releases.json');
+  let kopf = 'v3';
+  const neu = () => new GitHub({
+    cacheDatei, aeltere: true,
+    umleitung: async (url) => ({ status: 302, ziel: `${url.replace(/latest$/, 'tag/')}${kopf}` }),
+    fetch: async (url) => {
+      anfragen.push(url.replace(/^.*\/releases/, ''));
+      return antwort(JSON.stringify(url.endsWith('/latest') ? releases.find((r) => r.tag_name === kopf) : releases));
+    },
+  });
+  for (let i = 0; i < 20; i++) assert.equal((await neu().neuestes('r', 'mac.zip')).version, '2');
+  assert.deepEqual(anfragen, ['/latest', '?per_page=15']);
+  assert.equal(neu().gemerkt('r', 'mac.zip').version, '2');
+  assert.equal((await neu().neuestes('r', 'win.zip')).version, '3');
+  assert.equal(await neu().neuestes('r', 'linux.zip'), null);
+  // Kommt die Datei ans neueste Release nach, zählt wieder das
+  releases[0].assets.push(asset('mac.zip'));
+  const g = neu();
+  g.jetzt = () => Date.now() + 11 * 60 * 1000;
+  assert.equal((await g.neuestes('r', 'mac.zip')).version, '3');
+  g.vergiss('r');
+  assert.equal(g.gemerkt('r', 'mac.zip'), undefined);
+});

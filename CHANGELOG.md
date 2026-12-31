@@ -3,7 +3,7 @@
 ## v1.5.0
 
 - Den Launcher gibt es jetzt auch für Macs mit Apple-Chip. Er zeigt dort die Programme, die es für den Mac gibt, und aktualisiert sie und sich selbst
-- Unter Windows ändert sich nichts
+- Fehlt im neuesten Release die Datei für dein System, nimmt der Launcher die jüngste Version, die sie hat
 
 ## v1.4.0
 

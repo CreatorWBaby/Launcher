@@ -242,7 +242,7 @@ if (!app.requestSingleInstanceLock()) {
       // Ein noch offener Installer hält seine Datei fest. Beim nächsten Start klappt es.
     }
     sperre = new Sperre({ datei: path.join(daten(), 'suche.json') });
-    github = new GitHub({ fetch: holen, umleitung, cacheDatei: path.join(daten(), 'releases.json'), api: TEST.api, web: TEST.web });
+    github = new GitHub({ fetch: holen, umleitung, cacheDatei: path.join(daten(), 'releases.json'), api: TEST.api, web: TEST.web, aeltere: true });
     merker = new Merker({ datei: path.join(daten(), 'automatik.json') });
     verwaltung = new Verwaltung({
       github, windows: system, fetch: holen, melde, frage, merker,
