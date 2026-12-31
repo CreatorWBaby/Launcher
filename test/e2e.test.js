@@ -38,7 +38,8 @@ function bildschirm(name) {
   execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $r=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $r.Width,$r.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${ziel}')`]);
 }
 
-const powershell = (befehl) => execFileSync('powershell', ['-NoProfile', '-Command', befehl], { encoding: 'utf8' }).trim();
+// "exit 0": Ein nicht gefundener Prozess soll nicht als Fehler zählen
+const powershell = (befehl) => execFileSync('powershell', ['-NoProfile', '-Command', `${befehl}\nexit 0`], { encoding: 'utf8' }).trim();
 
 // Die laufenden Spielprozesse mit ihrem Fenstertitel, damit auch eine Fehlermeldung zu sehen ist
 const spielFenster = () => powershell("Get-Process SpazzerX,GermanKart* -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName + ' [' + $_.MainWindowTitle + ']' }")
