@@ -62,7 +62,8 @@ class Verwaltung {
   // Ob die App läuft, unter welchem ihrer Programmnamen auch immer
   async laeuft(k) {
     for (const exe of [...exenVon(k), ...(k.prozesse || [])]) {
-      if (await this.windows.laeuft(exe)) return true;
+      // Der Mac braucht den ganzen Pfad, Windows nur den Namen
+      if (await this.windows.laeuft(exe, path.join(this.ziel(k), exe))) return true;
     }
     return false;
   }
@@ -213,7 +214,7 @@ class Verwaltung {
           await installiereZip({
             // Aus dem neuen Repository muss auch das neue Programm kommen
             zip: datei, ziel: this.ziel(k), exe: neu.repo !== k.repo ? k.umbenannt.exe : exenVon(k), version: neu.version,
-            fortschritt: (x) => this.schritt(a, 'installieren', x),
+            fortschritt: (x) => this.schritt(a, 'installieren', x), entpacker: this.windows.entpacke,
           });
         } else {
           // Beim ersten Mal zeigt der Installer Sprache und Haftungsausschluss. Updates laufen still,
@@ -289,7 +290,10 @@ class Verwaltung {
 
 function verstaendlich(e) {
   if (e.code === 'ENOSPC') return 'Auf dem Laufwerk ist nicht genug Platz.';
-  if (['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) return 'Windows oder der Virenschutz hat den Zugriff blockiert. Schließe das Programm und versuch es noch einmal.';
+  if (['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) {
+    const wer = process.platform === 'darwin' ? 'macOS hat' : 'Windows oder der Virenschutz hat';
+    return `${wer} den Zugriff blockiert. Schließe das Programm und versuch es noch einmal.`;
+  }
   if (/ERR_(INTERNET|NAME|NETWORK|CONNECTION|ADDRESS|TIMED)|fetch failed|terminated/i.test(e.message)) return 'Keine Verbindung zu GitHub. Prüfe dein Internet und versuch es noch einmal.';
   return e.message;
 }

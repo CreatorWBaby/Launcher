@@ -103,7 +103,10 @@ class SelbstUpdate {
     }
     try {
       this.merker.launcher = { version: this.neu.version, fenster: this.fensterLage() };
-      await this.windows.starte(path.join(this.ordner, this.datei), ['--updated', '/S', '--force-run']);
+      const neu = path.join(this.ordner, this.datei);
+      // Auf dem Mac tauscht der Launcher sich selbst aus, unter Windows macht das der Installer
+      if (this.windows.installiereSelbst) await this.windows.installiereSelbst(neu);
+      else await this.windows.starte(neu, ['--updated', '/S', '--force-run']);
       this.beenden();
       return true;
     } catch (e) {

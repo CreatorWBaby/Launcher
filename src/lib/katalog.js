@@ -25,6 +25,8 @@ function istGueltig(a) {
       && (a.umbenannt.repo === undefined || eigenes(a.umbenannt.repo))))
     && (a.icon === undefined || (DATEINAME.test(a.icon) && /\.png$/i.test(a.icon)))
     && (a.spiel === undefined || typeof a.spiel === 'boolean')
+    && (a.mac === undefined || (!!a.mac && eigenes(a.mac.repo) && DATEINAME.test(a.mac.datei) && /\.zip$/i.test(a.mac.datei)
+      && DATEINAME.test(a.mac.app) && /\.app$/i.test(a.mac.app)))
     && ((a.art === 'zip' && /\.zip$/i.test(a.datei))
       || (a.art === 'installer' && /\.exe$/i.test(a.datei) && /^\{[0-9A-F-]{36}\}$/i.test(a.appId)));
 }
@@ -59,4 +61,11 @@ async function lade({ fetch, wurzel, cacheDatei, url = KATALOG_URL }) {
   }
 }
 
-module.exports = { lade, mitgeliefert, pruefe, ICON_URL };
+// Auf dem Mac erscheinen nur Apps mit Mac-Fassung, mit deren Angaben. Die Windows-Angaben gelten dort nicht.
+function fuerMac(apps) {
+  return apps.filter((a) => a.mac).map(({ mac, umbenannt, prozesse, appId, ...a }) => (
+    { ...a, art: 'zip', repo: mac.repo, datei: mac.datei, exe: mac.app }
+  ));
+}
+
+module.exports = { lade, mitgeliefert, pruefe, fuerMac, ICON_URL };

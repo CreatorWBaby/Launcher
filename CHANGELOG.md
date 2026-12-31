@@ -1,5 +1,10 @@
 # Änderungen
 
+## v1.5.0
+
+- Den Launcher gibt es jetzt auch für Macs mit Apple-Chip. Er zeigt dort die Programme, die es für den Mac gibt, und aktualisiert sie und sich selbst
+- Unter Windows ändert sich nichts
+
 ## v1.4.0
 
 - G-Kart Rivals heißt jetzt SpazzerX und hat das neue SPX-Symbol

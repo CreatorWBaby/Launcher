@@ -71,13 +71,14 @@ function programmOrdner(ordner, exe) {
 }
 
 // Erst komplett entpacken, dann tauschen: Bricht etwas ab, bleibt die alte Version startbar.
-async function installiereZip({ zip, ziel, exe, version, fortschritt }) {
+// entpacker: eigenes Entpacken des Systems, sonst das eingebaute
+async function installiereZip({ zip, ziel, exe, version, fortschritt, entpacker = entpacke }) {
   const neu = `${ziel}.neu`;
   const alt = `${ziel}.alt`;
   await fs.promises.rm(neu, { recursive: true, force: true });
   await fs.promises.rm(alt, { recursive: true, force: true });
   try {
-    await entpacke(zip, neu, fortschritt);
+    await entpacker(zip, neu, fortschritt);
     const quelle = programmOrdner(neu, exe);
     await fs.promises.writeFile(path.join(quelle, 'launcher.json'), JSON.stringify({ version }));
     const hatteAlt = fs.existsSync(ziel);
@@ -104,4 +105,4 @@ function zipEintrag(ziel, exe) {
   }
 }
 
-module.exports = { installiereZip, zipEintrag, pruefePlatz };
+module.exports = { installiereZip, zipEintrag, pruefePlatz, entpackteGroesse };

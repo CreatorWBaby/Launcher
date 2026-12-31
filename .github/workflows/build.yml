@@ -1,6 +1,6 @@
 name: Bauen und veröffentlichen
 
-# Pull-Requests werden gebaut und unter Windows getestet. Auf main entsteht daraus ein Release,
+# Pull-Requests werden gebaut und unter Windows und auf dem Mac getestet. Auf main entsteht daraus ein Release,
 # sobald in package.json eine neue Versionsnummer steht.
 on:
   pull_request:
@@ -49,8 +49,43 @@ jobs:
           path: dist/W-BABY-Launcher_Installer.exe
           if-no-files-found: error
 
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx install-electron
+      - run: npm test
+      - run: npm run build:mac
+      - name: Ältere Fassung bauen, um das Selbst-Update zu prüfen
+        run: npm run build:mac -- -c.extraMetadata.version=0.0.1 -c.directories.output=dist-alt
+      - run: bash build/packe-mac.sh
+      - name: Auf dem Mac durchspielen
+        run: npm run e2e:mac
+        env:
+          LAUNCHER_ALT: dist-alt/mac-arm64/W-BABY Launcher.app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: testbilder-mac
+          path: test-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: |
+            dist/W-BABY-Launcher-mac-arm64.dmg
+            dist/W-BABY-Launcher-mac-arm64.zip
+          if-no-files-found: error
+
   release:
-    needs: windows
+    needs: [windows, mac]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -60,6 +95,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: installer
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
       - name: Release anlegen, falls es diese Version noch nicht gibt
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,4 +105,4 @@ jobs:
           v="v$(node -p "require('./package.json').version")"
           if gh release view "$v" >/dev/null 2>&1; then echo "$v gibt es schon"; exit 0; fi
           awk -v v="## $v" '$0==v{an=1;next} /^## /{an=0} an' CHANGELOG.md > notizen.md
-          gh release create "$v" W-BABY-Launcher_Installer.exe --target "$GITHUB_SHA" --title "W-BABY Launcher $v" --notes-file notizen.md
+          gh release create "$v" W-BABY-Launcher_Installer.exe W-BABY-Launcher-mac-arm64.dmg W-BABY-Launcher-mac-arm64.zip --target "$GITHUB_SHA" --title "W-BABY Launcher $v" --notes-file notizen.md

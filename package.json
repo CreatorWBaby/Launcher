@@ -1,7 +1,7 @@
 {
   "name": "wbaby-launcher",
   "productName": "W-BABY Launcher",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Lädt die Programme von W-BABY herunter, startet sie und hält sie aktuell.",
   "author": "W-BABY",
   "private": true,
@@ -10,7 +10,9 @@
     "start": "electron .",
     "test": "node --test test/unit.test.js",
     "e2e": "node --test test/e2e.test.js",
-    "build": "electron-builder --win nsis --x64 --publish never"
+    "build": "electron-builder --win nsis --x64 --publish never",
+    "build:mac": "electron-builder --mac --arm64 --publish never",
+    "e2e:mac": "node --test test/e2e-mac.test.js"
   },
   "dependencies": {
     "yauzl": "3.4.0"
@@ -31,6 +33,13 @@
       "de",
       "en-US"
     ],
+    "mac": {
+      "target": "dir",
+      "icon": "assets/launcher-mac.png",
+      "category": "public.app-category.games",
+      "identity": null
+    },
+    "afterPack": "build/signiere-mac.js",
     "win": {
       "icon": "assets/launcher.ico"
     },

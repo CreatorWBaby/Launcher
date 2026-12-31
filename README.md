@@ -8,6 +8,14 @@ Alle Programme von W-BABY an einem Ort: herunterladen, starten und aktuell halte
 2. Doppelklick. Der Launcher installiert sich ohne Rückfragen, legt ein Symbol auf den Desktop und öffnet sich.
 3. Meldet sich Windows mit „Der Computer wurde durch Windows geschützt“, auf „Weitere Informationen“ und dann „Trotzdem ausführen“ klicken. Das passiert bei neuen Programmen ohne gekauftes Zertifikat.
 
+## Installieren (Mac mit Apple-Chip)
+
+1. Unter [Releases](https://github.com/CreatorWBaby/Launcher/releases/latest) die Datei `W-BABY-Launcher-mac-arm64.dmg` herunterladen und öffnen.
+2. Den Launcher auf den Ordner „Programme“ ziehen und von dort starten. Nur von dort aus kann er sich selbst aktualisieren.
+3. Beim ersten Start meldet macOS, dass es die App nicht prüfen kann. Dann auf „Fertig“ klicken, „Systemeinstellungen → Datenschutz & Sicherheit“ öffnen und unten „Trotzdem öffnen“ wählen. Das ist nur einmal nötig und kommt daher, dass es kein bezahltes Apple-Entwicklerkonto gibt.
+
+Auf dem Mac zeigt der Launcher nur Programme, die es für den Mac gibt.
+
 ## Updates
 
 Der Launcher sucht beim Start und dann alle 30 Minuten. Neue Versionen installiert er ohne Klick:
@@ -35,12 +43,15 @@ In `katalog.json` auf `main` einen Eintrag ergänzen. Alle Launcher zeigen die A
 | `spiel` | `true` bei Spielen: solange eins läuft, aktualisiert der Launcher nichts |
 | `umbenannt` | nur bei `zip`, nach einer Umbenennung: neue `datei` und `exe`, auf Wunsch ein neues `repo` nur für die Downloads. Die oberen Angaben gelten, solange dort noch nichts erschienen ist. Mit eigenem `repo` beginnt dort eine neue Zählung: Die erste Version ersetzt das alte Programm, auch wenn ihre Nummer kleiner ist |
 | `prozesse` | weitere Programmnamen, unter denen die App läuft (z. B. die `Shipping.exe` eines Unreal-Spiels) |
+| `mac` | Mac-Fassung: `repo`, `datei` (ZIP) und `app` (Name des Ordners `….app` in der ZIP). Ohne diese Angabe erscheint die App auf dem Mac nicht |
+
+Eine ZIP für den Mac wird mit `ditto -c -k --keepParent Name.app Name-mac-arm64.zip` gepackt, die App darin ist mindestens ad hoc signiert, und die ZIP hängt an einem normalen Release.
 
 Die Versionsnummer kommt aus dem Tag des neuesten Releases (`v1.2.3`). Entwürfe und Vorabversionen zeigt der Launcher nicht an. Jeder Download wird mit der Prüfsumme von GitHub verglichen.
 
 ## Achievements liefern
 
-Eine App vergibt und speichert ihre Achievements selbst, der Launcher zeigt sie nur an. Dazu schreibt sie die Datei `%APPDATA%\W-BABY\Achievements\<id>.json`, mit der `id` aus `katalog.json`. Am besten legt sie die vollständige Liste schon beim ersten Start an, damit auch die gesperrten zu sehen sind. Erst als `.tmp` schreiben und dann umbenennen, sonst liest der Launcher vielleicht eine halbe Datei.
+Eine App vergibt und speichert ihre Achievements selbst, der Launcher zeigt sie nur an. Dazu schreibt sie die Datei `%APPDATA%\W-BABY\Achievements\<id>.json` (auf dem Mac `~/Library/Application Support/W-BABY/Achievements/<id>.json`), mit der `id` aus `katalog.json`. Am besten legt sie die vollständige Liste schon beim ersten Start an, damit auch die gesperrten zu sehen sind. Erst als `.tmp` schreiben und dann umbenennen, sonst liest der Launcher vielleicht eine halbe Datei.
 
 ```json
 {
@@ -86,4 +97,4 @@ npm start
 npm test
 ```
 
-`npm run build` baut den Installer unter Windows. `npm run e2e` installiert echte Programme auf dem PC und ist für GitHub Actions gedacht.
+`npm run build` baut den Installer unter Windows. Auf dem Mac bauen `npm run build:mac` die App und `bash build/packe-mac.sh` daraus DMG und ZIP. `npm run e2e` und `npm run e2e:mac` installieren und ändern Programme auf dem Rechner und sind für GitHub Actions gedacht.
