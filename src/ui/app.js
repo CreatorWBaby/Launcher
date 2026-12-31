@@ -1,4 +1,5 @@
 const L = window.launcher;
+if (L.mac) document.body.classList.add('mac');
 const $ = (s, w = document) => w.querySelector(s);
 const zeilen = new Map();
 
@@ -10,7 +11,8 @@ const ARBEIT = {
   // Beim Entpacken gibt es einen Fortschritt, bei Installern nicht
   installieren: (a) => {
     if (a.arbeit.anteil !== null) return `${a.installiert ? 'Update' : 'Spiel'} wird installiert: ${prozent(a.arbeit.anteil)}`;
-    return a.installiert ? 'Update wird installiert' : 'Wird installiert. Folge dem Installer, falls sich einer öffnet.';
+    if (a.installiert) return 'Update wird installiert';
+    return L.mac ? 'Wird installiert' : 'Wird installiert. Folge dem Installer, falls sich einer öffnet.';
   },
   starten: () => 'Wird gestartet',
   entfernen: () => 'Wird entfernt',

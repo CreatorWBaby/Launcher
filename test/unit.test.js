@@ -12,6 +12,7 @@ const { SelbstUpdate } = require('../src/lib/selbstupdate');
 const { Automatik } = require('../src/lib/automatik');
 const { installiereZip, zipEintrag, pruefePlatz } = require('../src/lib/zip');
 const { leseWerte } = require('../src/lib/windows');
+const mac = require('../src/lib/mac');
 const { Sperre, ABSTAND_MS } = require('../src/lib/sperre');
 const achievements = require('../src/lib/achievements');
 const { Verwaltung, PAUSE_MS } = require('../src/lib/verwaltung');
@@ -640,4 +641,126 @@ test('Umbenennung: der Katalog lässt auch für die neuen Namen nur eigene Repos
     assert.equal(pruefe({ umbenannt }), 0);
   }
   assert.equal(pruefe({ prozesse: ['a b.exe', '..\\x.exe'] }), 0);
+});
+
+test('Mac: nur Apps mit Mac-Fassung, mit deren Angaben', () => {
+  const apps = katalog.fuerMac(katalog.mitgeliefert(WURZEL));
+  assert.deepEqual(apps.map((a) => [a.id, a.art, a.repo, a.datei, a.exe]), [['germankart', 'zip', 'CreatorWBaby/SpazzerX', 'SpazzerX-mac-arm64.zip', 'SpazzerX.app']]);
+  assert.equal(apps[0].umbenannt, undefined);
+  assert.equal(apps[0].prozesse, undefined);
+});
+
+test('Mac: der Katalog lässt nur eigene Repositorys und Programmordner zu', () => {
+  const eintrag = (mac) => ({ id: 'a', name: 'A', beschreibung: '', farbe: '#ffffff', repo: 'CreatorWBaby/A', art: 'zip', datei: 'A.zip', exe: 'A.exe', mac });
+  const gut = { repo: 'CreatorWBaby/A', datei: 'A-mac.zip', app: 'A.app' };
+  const gueltig = (mac) => katalog.pruefe({ format: 1, apps: [eintrag(mac)] }).length === 1;
+  assert.ok(gueltig(gut));
+  assert.ok(!gueltig({ ...gut, repo: 'fremd/A' }));
+  assert.ok(!gueltig({ ...gut, app: '../A.app' }));
+  assert.ok(!gueltig({ ...gut, app: 'A.sh' }));
+  assert.ok(!gueltig({ ...gut, datei: 'A.dmg' }));
+});
+
+test('Mac: eine .app aus der ZIP gilt als installiert', async () => {
+  const t = temp();
+  const datei = path.join(t, 'spiel.zip');
+  fs.writeFileSync(datei, zip({ 'SpazzerX.app/Contents/MacOS/SpazzerX': 'x' }));
+  const ziel = path.join(t, 'Apps', 'germankart');
+  await installiereZip({ zip: datei, ziel, exe: ['SpazzerX.app'], version: '1.0' });
+  // Die Notiz des Launchers liegt neben der App, damit die Signatur der App heil bleibt
+  assert.ok(fs.existsSync(path.join(ziel, 'launcher.json')));
+  assert.ok(!fs.existsSync(path.join(ziel, 'SpazzerX.app', 'launcher.json')));
+  assert.deepEqual(zipEintrag(ziel, ['SpazzerX.app']), { version: '1.0', ordner: ziel, exe: 'SpazzerX.app' });
+});
+
+test('Mac: aus einem schreibgeschützten Zwischenort heraus gibt es einen Hinweis statt eines Updates', async () => {
+  const exe = path.join(temp(), 'AppTranslocation', 'x', 'W-BABY Launcher.app', 'Contents', 'MacOS', 'W-BABY Launcher');
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  await assert.rejects(mac.installiereSelbst('gibt-es-nicht.zip', { exe }), /Programme/);
+});
+
+test('Mac: ob ein Programm läuft, entscheidet sein ganzer Pfad', { skip: process.platform === 'win32' }, async () => {
+  const app = path.join(temp(), 'Mein Spiel.app');
+  const programm = path.join(app, 'Contents', 'MacOS', 'Spiel');
+  fs.mkdirSync(path.dirname(programm), { recursive: true });
+  fs.copyFileSync('/bin/sleep', programm);
+  fs.chmodSync(programm, 0o755);
+  assert.equal(await mac.laeuft('Spiel', app), false);
+  const p = require('child_process').spawn(programm, ['30']);
+  await new Promise((ok) => p.on('spawn', ok));
+  try {
+    assert.equal(await mac.laeuft('Spiel', app), true);
+    assert.equal(await mac.laeuft('Spiel', path.join(temp(), 'Mein Spiel.app')), false);
+  } finally {
+    p.kill();
+  }
+});
+
+test('Selbst-Update: auf dem Mac tauscht der Launcher sich selbst aus', async () => {
+  const t = temp();
+  const inhalt = Buffer.from('zip');
+  const aufrufe = [];
+  let beendet = 0;
+  const merker = new Merker({ datei: path.join(t, 'm.json') });
+  const selbst = new SelbstUpdate({
+    version: '1.0', ordner: path.join(t, 'launcher'), datei: 'L-mac.zip', repo: 'r', merker, ansageMs: 0,
+    fetch: async () => antwort(inhalt), github: { vergiss: () => {} },
+    windows: { installiereSelbst: async (d) => aufrufe.push(path.basename(d)), starte: async () => assert.fail('kein Installer') },
+    fensterLage: () => 'vorn', beenden: () => { beendet++; }, melde: () => {},
+  });
+  selbst.gefunden({ version: '2.0', groesse: inhalt.length, url: 'u', digest: `sha256:${crypto.createHash('sha256').update(inhalt).digest('hex')}` });
+  assert.ok(await selbst.lade());
+  assert.ok(await selbst.installiere(async () => null));
+  assert.deepEqual(aufrufe, ['L-mac.zip']);
+  assert.equal(beendet, 1);
+});
+
+test('GitHub: fehlt die Datei im neuesten Release, gilt das jüngste, das sie hat', async () => {
+  const asset = (name) => ({ name, size: 3, digest: 'sha256:x', browser_download_url: 'u' });
+  const releases = [
+    { tag_name: 'v3', assets: [asset('win.zip')] },
+    { tag_name: 'v2b', prerelease: true, assets: [asset('mac.zip')] },
+    { tag_name: 'v2', assets: [asset('win.zip'), asset('mac.zip')] },
+    { tag_name: 'v1', assets: [asset('mac.zip')] },
+  ];
+  const anfragen = [];
+  const cacheDatei = path.join(temp(), 'releases.json');
+  let kopf = 'v3';
+  const neu = () => new GitHub({
+    cacheDatei, aeltere: true,
+    umleitung: async (url) => ({ status: 302, ziel: `${url.replace(/latest$/, 'tag/')}${kopf}` }),
+    fetch: async (url) => {
+      anfragen.push(url.replace(/^.*\/releases/, ''));
+      return antwort(JSON.stringify(url.endsWith('/latest') ? releases.find((r) => r.tag_name === kopf) : releases));
+    },
+  });
+  for (let i = 0; i < 20; i++) assert.equal((await neu().neuestes('r', 'mac.zip')).version, '2');
+  assert.deepEqual(anfragen, ['/latest', '?per_page=15']);
+  assert.equal(neu().gemerkt('r', 'mac.zip').version, '2');
+  assert.equal((await neu().neuestes('r', 'win.zip')).version, '3');
+  assert.equal(await neu().neuestes('r', 'linux.zip'), null);
+  // Kommt die Datei ans neueste Release nach, zählt wieder das
+  releases[0].assets.push(asset('mac.zip'));
+  const g = neu();
+  g.jetzt = () => Date.now() + 11 * 60 * 1000;
+  assert.equal((await g.neuestes('r', 'mac.zip')).version, '3');
+  g.vergiss('r');
+  assert.equal(g.gemerkt('r', 'mac.zip'), undefined);
+});
+
+test('Mac: Umlaute im Pfad zählen auch zerlegt', { skip: process.platform === 'win32' }, async () => {
+  const basis = temp();
+  const app = (form) => path.join(basis, `Spiel für alle`.normalize(form), 'X.app');
+  const programm = path.join(app('NFD'), 'Contents', 'MacOS', 'X');
+  fs.mkdirSync(path.dirname(programm), { recursive: true });
+  fs.mkdirSync(path.join(app('NFC'), 'Contents'), { recursive: true });
+  fs.copyFileSync('/bin/sleep', programm);
+  fs.chmodSync(programm, 0o755);
+  const p = require('child_process').spawn(programm, ['30']);
+  await new Promise((ok) => p.on('spawn', ok));
+  try {
+    assert.equal(await mac.laeuft('X', app('NFC')), true);
+  } finally {
+    p.kill();
+  }
 });

@@ -13,7 +13,8 @@
       "exe": "GermanKart.exe",
       "umbenannt": { "repo": "CreatorWBaby/SpazzerX", "datei": "SpazzerX-win-x64.zip", "exe": "SpazzerX.exe" },
       "prozesse": ["GermanKart-Win64-Shipping.exe"],
-      "spiel": true
+      "spiel": true,
+      "mac": { "repo": "CreatorWBaby/SpazzerX", "datei": "SpazzerX-mac-arm64.zip", "app": "SpazzerX.app" }
     },
     {
       "id": "timetasktweak",

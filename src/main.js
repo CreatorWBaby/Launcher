@@ -1,8 +1,9 @@
-const { app, BrowserWindow, dialog, ipcMain, net, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const achievements = require('./lib/achievements');
 const katalog = require('./lib/katalog');
+const mac = require('./lib/mac');
 const windows = require('./lib/windows');
 const { GitHub } = require('./lib/github');
 const { Verwaltung } = require('./lib/verwaltung');
@@ -13,7 +14,9 @@ const { Automatik } = require('./lib/automatik');
 
 const WURZEL = path.join(__dirname, '..');
 const EIGENES_REPO = 'CreatorWBaby/Launcher';
-const EIGENE_DATEI = 'W-BABY-Launcher_Installer.exe';
+const AUF_MAC = process.platform === 'darwin';
+const system = AUF_MAC ? mac : windows;
+const EIGENE_DATEI = AUF_MAC ? `W-BABY-Launcher-mac-${process.arch}.zip` : 'W-BABY-Launcher_Installer.exe';
 const MINUTE = 60 * 1000;
 const NACHSEHEN_ALLE_MS = 30 * MINUTE;
 
@@ -58,7 +61,10 @@ if (!app.requestSingleInstanceLock()) {
     });
   }
 
-  const daten = () => TEST.daten || path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'W-BABY Launcher');
+  const daten = () => TEST.daten || (AUF_MAC
+    ? app.getPath('userData')
+    : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'W-BABY Launcher'));
+  const passend = (apps) => (AUF_MAC ? katalog.fuerMac(apps) : apps);
 
   // Gemeinsamer Ordner, in den die Apps ihre Achievements schreiben
   const achievementsOrdner = () => path.join(TEST.daten || app.getPath('appData'), 'W-BABY', 'Achievements');
@@ -112,9 +118,9 @@ if (!app.requestSingleInstanceLock()) {
       if (!nurUnbekannte) sperre.setze(TEST.sperreMs);
       melde();
       try {
-        verwaltung.setzeKatalog(await katalog.lade({
+        verwaltung.setzeKatalog(passend(await katalog.lade({
           fetch: holen, wurzel: WURZEL, cacheDatei: path.join(daten(), 'katalog.json'), url: TEST.katalog,
-        }));
+        })));
         liesAchievements();
         await verwaltung.pruefeAlleInstalliert();
         fehler = await verwaltung.pruefeNeues({ nurUnbekannte });
@@ -194,8 +200,10 @@ if (!app.requestSingleInstanceLock()) {
       backgroundColor: '#12141a',
       icon: path.join(WURZEL, 'assets', 'launcher.png'),
       title: 'W-BABY Launcher',
-      titleBarStyle: 'hidden',
-      titleBarOverlay: { color: '#12141a', symbolColor: '#e8ecf4', height: 44 },
+      // Auf dem Mac sitzen die Fensterknöpfe links, unter Windows malt Electron sie rechts
+      ...(AUF_MAC
+        ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 15 } }
+        : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#12141a', symbolColor: '#e8ecf4', height: 44 } }),
       webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true },
     });
     fenster.removeMenu();
@@ -222,26 +230,32 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit());
 
   app.whenReady().then(() => {
-    app.setAppUserModelId('de.wbaby.launcher');
+    if (AUF_MAC) {
+      // Nur das Nötige in der Menüleiste, damit Beenden und Ausblenden mit der Tastatur gehen
+      Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'windowMenu' }]));
+    } else {
+      app.setAppUserModelId('de.wbaby.launcher');
+    }
     try {
       fs.rmSync(path.join(daten(), 'temp'), { recursive: true, force: true });
     } catch {
       // Ein noch offener Installer hält seine Datei fest. Beim nächsten Start klappt es.
     }
     sperre = new Sperre({ datei: path.join(daten(), 'suche.json') });
-    github = new GitHub({ fetch: holen, umleitung, cacheDatei: path.join(daten(), 'releases.json'), api: TEST.api, web: TEST.web });
+    github = new GitHub({ fetch: holen, umleitung, cacheDatei: path.join(daten(), 'releases.json'), api: TEST.api, web: TEST.web, aeltere: true });
     merker = new Merker({ datei: path.join(daten(), 'automatik.json') });
     verwaltung = new Verwaltung({
-      github, windows, fetch: holen, melde, frage, merker,
+      github, windows: system, fetch: holen, melde, frage, merker,
       appsOrdner: path.join(daten(), 'Apps'), updateOrdner: path.join(daten(), 'update'),
     });
     selbst = new SelbstUpdate({
       version: app.getVersion(), ordner: path.join(daten(), 'update', 'launcher'), datei: EIGENE_DATEI,
-      repo: EIGENES_REPO, fetch: holen, windows, github, merker, fensterLage, melde, beenden: () => app.quit(),
+      repo: EIGENES_REPO, fetch: holen, windows: system, github, merker, fensterLage, melde, beenden: () => app.quit(),
     });
     // Im Entwicklungsbetrieb aktualisiert sich der Launcher nicht von selbst.
     automatik = new Automatik({ verwaltung, selbst, melde, selbstAuto: app.isPackaged || !!TEST.selbst });
-    verwaltung.setzeKatalog(katalog.mitgeliefert(WURZEL));
+    verwaltung.setzeKatalog(passend(katalog.mitgeliefert(WURZEL)));
+    if (AUF_MAC && app.isPackaged) mac.raeumeAuf();
     verwaltung.raeumeAuf();
     liesAchievements();
     beobachteAchievements();
