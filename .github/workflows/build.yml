@@ -77,14 +77,6 @@ jobs:
         env:
           LAUNCHER_ZIP: dist/W-BABY-Launcher-mac-x64.zip
           LAUNCHER_ALT: dist-alt/mac/W-BABY Launcher.app
-      - name: Bilder ins Protokoll (vorübergehend)
-        if: always()
-        run: |
-          for f in test-results/mac-4-selbst-aktualisiert.png test-results/mac-2-installiert.png; do
-            [ -f "$f" ] || continue
-            sips -s format jpeg -s formatOptions 60 -Z 1100 "$f" --out /tmp/bild.jpg >/dev/null
-            echo "BILD $f"; base64 -i /tmp/bild.jpg | fold -w 2000; echo "BILDENDE"
-          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
