@@ -12,6 +12,8 @@ const { execFileSync, spawn } = require('child_process');
 const { _electron } = require('playwright-core');
 const { zip } = require('./hilfe');
 const { laeuft, installerEintrag } = require('../src/lib/windows');
+const { holeDatei } = require('../src/lib/github');
+const { installiereZip } = require('../src/lib/zip');
 
 const WURZEL = path.join(__dirname, '..');
 const BILDER = path.join(WURZEL, 'test-results');
@@ -240,7 +242,19 @@ test('Das echte Spiel', { skip: process.platform !== 'win32', timeout: 25 * 60 *
   const k = JSON.parse(fs.readFileSync(path.join(WURZEL, 'katalog.json'), 'utf8')).apps.find((a) => a.id === 'germankart');
   const releaseVon = async (repo) => (await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: GITHUB })).json();
   const asset = (r, name) => (r.assets || []).find((a) => a.name === name);
-  const zipDatei = asset(await releaseVon(k.umbenannt.repo), k.umbenannt.datei) || asset(await releaseVon(k.repo), k.datei);
+  const neuesRelease = await releaseVon(k.umbenannt.repo);
+  const altesRelease = await releaseVon(k.repo);
+  const neuDatei = asset(neuesRelease, k.umbenannt.datei);
+  const altDatei = asset(altesRelease, k.datei);
+  const zipDatei = neuDatei || altDatei;
+  // Wer noch das alte Spiel hat, soll SpazzerX als Ersatz bekommen. Solange es beide Releases gibt, liegt das alte installiert da.
+  const ersatz = !!(neuDatei && altDatei);
+  if (ersatz) {
+    const altZip = path.join(os.tmpdir(), 'altes-spiel.zip');
+    await holeDatei({ fetch, datei: { url: altDatei.browser_download_url, groesse: altDatei.size, digest: altDatei.digest }, ziel: altZip });
+    await installiereZip({ zip: altZip, ziel: spiel, exe: k.exe, version: altesRelease.tag_name.replace(/^v/, '') });
+    fs.rmSync(altZip);
+  }
   const halb = path.join(process.env.LOCALAPPDATA, 'W-BABY Launcher', 'update', 'germankart');
   fs.mkdirSync(halb, { recursive: true });
   const anfang = await fetch(zipDatei.browser_download_url, { headers: { Range: 'bytes=0-4194303' } });
@@ -255,16 +269,51 @@ test('Das echte Spiel', { skip: process.platform !== 'win32', timeout: 25 * 60 *
   const zeile = w.locator('[data-id=germankart]');
   const stand = () => zeile.locator('.stand').textContent();
   try {
-    await bis('Spiel angeboten', async () => (await zeile.locator('button.haupt').textContent()) === 'Installieren', 60);
-    await zeile.locator('button.haupt').click();
+    // Mit dem alten Spiel auf der Platte läuft der Austausch von selbst
+    if (!ersatz) {
+      await bis('Spiel angeboten', async () => (await zeile.locator('button.haupt').textContent()) === 'Installieren', 60);
+      await zeile.locator('button.haupt').click();
+    }
+    const fertig = ersatz ? `Version ${neuesRelease.tag_name.replace(/^v/, '')}, aktuell` : 'aktuell';
     await bis('Spiel installiert', async () => {
       if (await zeile.locator('.stand.fehler').count()) throw new Error(await stand());
-      return (await stand()).includes('aktuell');
+      return (await stand()).includes(fertig);
     }, 900);
 
     // Die Unreal-Fassung braucht eine Grafikkarte, die die Testrechner nicht haben
     if (!fs.existsSync(path.join(spiel, 'resources', 'app.asar'))) {
       assert.ok(fs.existsSync(path.join(spiel, k.umbenannt.exe)), 'Startprogramm ist da');
+      assert.ok(!fs.existsSync(path.join(spiel, k.exe)), 'die alte Fassung ist weg');
+
+      // Starten im Launcher: Das Startprogramm muss den eigentlichen Spielprozess hochbringen
+      const prozess = k.prozesse[0];
+      await zeile.locator('button.haupt').click();
+      await bis('Spiel läuft', () => laeuft(prozess), 90);
+      await pause(20000);
+      console.log(`Nach 20 Sekunden läuft ${prozess}: ${await laeuft(prozess)}`);
+      bildschirm('9-spazzerx.png');
+      beende(prozess);
+      await pause(3000);
+
+      // Ohne Grafikkarte läuft es nur ohne Bild. Im Testmodus (-GK) legt das Spiel selbst ein Konto an
+      // und schreibt seine Achievements in einen eigenen Ordner.
+      const probe = path.join(process.env.LOCALAPPDATA, 'GermanKart', 'Saved', 'Testlauf', 'germankart.json');
+      fs.rmSync(probe, { force: true });
+      spawn(path.join(spiel, k.umbenannt.exe), ['-GK', '-nullrhi', '-nosound', '-unattended'], { detached: true, stdio: 'ignore' }).unref();
+      await bis('Spiel schreibt seine Achievements', () => fs.existsSync(probe), 180);
+      await pause(2000);
+      beende(prozess);
+      const inhalt = fs.readFileSync(probe, 'utf8').replace(/^\uFEFF/, '');
+      const anzahl = JSON.parse(inhalt).achievements.length;
+      fs.mkdirSync(path.dirname(datei), { recursive: true });
+      fs.writeFileSync(datei, inhalt);
+      await w.locator('[data-ansicht=achievements]').click();
+      await bis('alle Achievements im Launcher', async () => await w.locator('.achievement').count() === anzahl, 15);
+      assert.equal(await w.locator('.achievement', { hasText: 'Heidekönig' }).count(), 1);
+      console.log(`Achievements aus dem Spiel, alle im Launcher: ${anzahl}`);
+      await w.screenshot({ path: path.join(BILDER, '10-spazzerx-achievements.png') });
+      await w.locator('[data-ansicht=apps]').click();
+
       await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
       await zeile.locator('.entfernen').click();
       await bis('Spiel entfernt', () => !fs.existsSync(spiel), 120);
@@ -299,6 +348,7 @@ test('Das echte Spiel', { skip: process.platform !== 'win32', timeout: 25 * 60 *
     throw e;
   } finally {
     beende('GermanKart.exe');
+    beende(k.prozesse[0]);
     await app.close();
     server.close();
   }
